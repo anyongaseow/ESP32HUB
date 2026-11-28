@@ -22,11 +22,6 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 
 /**
@@ -153,39 +148,20 @@ public class BrowserActivity extends Activity {
             toast("Jenis unduhan ini tidak didukung. Gunakan layar Download aplikasi.");
             return;
         }
-        String name = URLUtil.guessFileName(url, disposition, mime);
+        String name = Downloader.dispositionName(disposition);
+        if (name == null) name = URLUtil.guessFileName(url, disposition, mime);
         if (name.endsWith(".bin") && (mime == null || mime.contains("csv") || url.contains("download"))) {
             name = name.substring(0, name.length() - 4) + ".csv";
         }
-        String base = name;
-        Downloader.Job job = dl.job(dl.connectedKey());
-        String fallback = job.pageDate != null ? job.pageDate : CsvSaver.today();
-        toast("Mengunduh " + base + "…");
-        new Thread(() -> {
-            String msg;
-            try {
-                HttpURLConnection h = (HttpURLConnection) net.openConnection(new URL(url));
-                h.setConnectTimeout(8000);
-                h.setReadTimeout(20000);
-                try {
-                    if (h.getResponseCode() != 200) throw new IOException("ESP menjawab " + h.getResponseCode());
-                    try (InputStream in = h.getInputStream()) {
-                        CsvSaver.Result r = CsvSaver.save(this, espId, base, mime, in, h.getContentLengthLong(),
-                                fallback, null, null);
-                        msg = "Tersimpan di Download/ESP32Hub/" + Downloader.safeName(espId) + "/" + r.name;
-                    }
-                } finally {
-                    h.disconnect();
-                }
-            } catch (IOException e) {
-                msg = "Gagal mengunduh: " + e.getMessage();
-            }
-            String fm = msg;
-            runOnUiThread(() -> toast(fm));
-        }).start();
+        String folder = "Download/ESP32Hub/" + Downloader.safeName(espId) + "/";
+        boolean queued = dl.downloadUrl(dl.connectedKey(), url, name, mime, f -> toast(f.st == Downloader.F_OK
+                ? "Tersimpan di " + folder + f.savedName
+                : "Gagal mengunduh " + Downloader.shortName(f.path) + ": " + f.error));
+        toast(queued ? "Mengunduh " + name + "…" : name + " masih diunduh");
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+        // getApplicationContext: hasil unduhan bisa datang setelah layar browser ditutup
+        Toast.makeText(getApplicationContext(), s, Toast.LENGTH_LONG).show();
     }
 }

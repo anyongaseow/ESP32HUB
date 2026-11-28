@@ -568,6 +568,7 @@ public class MainActivity extends Activity implements Downloader.Listener {
             int permille = f.size > 0 ? (int) Math.min(1000, f.done * 1000 / f.size) : (f.st == Downloader.F_OK ? 1000 : 0);
             bar.setProgress(permille);
             bar.setVisibility(f.st == Downloader.F_RUN ? View.VISIBLE : View.GONE);
+            bar.setIndeterminate(f.st == Downloader.F_RUN && f.size <= 0);
             boolean busy = f.st == Downloader.F_QUEUED || f.st == Downloader.F_RUN;
             root.setClickable(!busy);
             switch (f.st) {
@@ -576,8 +577,13 @@ public class MainActivity extends Activity implements Downloader.Listener {
                     action(" Antri", R.color.warn);
                     break;
                 case Downloader.F_RUN:
-                    info.setText(Ui.size(f.done) + " / " + Ui.size(f.size));
-                    action(permille / 10 + "%", R.color.accent);
+                    if (f.size > 0) {
+                        info.setText(Ui.size(f.done) + " / " + Ui.size(f.size));
+                        action(permille / 10 + "%", R.color.accent);
+                    } else {  // ESP tidak mengirim Content-Length
+                        info.setText(Ui.size(f.done) + " diterima");
+                        action("…", R.color.accent);
+                    }
                     break;
                 case Downloader.F_OK:
                     info.setText(Ui.size(f.done) + " · " + (f.savedName != null ? f.savedName : "tersimpan"));

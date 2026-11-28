@@ -110,6 +110,9 @@ final class EspLink implements AutoCloseable {
         h.setConnectTimeout(5000);
         h.setReadTimeout(15000);
         h.setUseCaches(false);
+        // ESP menutup koneksi setiap selesai menjawab dan tidak mengompres isi.
+        h.setRequestProperty("Connection", "close");
+        h.setRequestProperty("Accept-Encoding", "identity");
         return h;
     }
 
