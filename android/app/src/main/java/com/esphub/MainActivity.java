@@ -44,7 +44,8 @@ public class MainActivity extends Activity implements Downloader.Listener {
     private Downloader dl;
 
     private TextView title;
-    private ImageView headerBtn, mapBtn, helpBtn;
+    private ImageView headerBtn, mapBtn, helpBtn, backBtn;
+    private View headerLine;
     private FrameLayout content;
     private boolean inSettings;
     private SettingsScreen settings;
@@ -52,8 +53,9 @@ public class MainActivity extends Activity implements Downloader.Listener {
     // layar Download
     private LinearLayout cardsBox;
     private EditText search;
-    private TextView summary, allBtn;
-    private View empty, bottomBar, bottomLine;
+    private TextView summary, allBtn, noMatch;
+    private View empty, bottomBar, bottomLine, noMatchBox;
+    private ScrollView scroll;
     private final Map<Long, Card> cards = new HashMap<>();
     private final Set<Long> collapsed = new HashSet<>();
 
@@ -113,9 +115,13 @@ public class MainActivity extends Activity implements Downloader.Listener {
         LinearLayout root = Ui.col(this);
         root.setFitsSystemWindows(true);
 
+        // Header = navigasi: Peta, Panduan, Pengaturan. Halaman yang sedang dibuka ditandai aksen.
         LinearLayout header = Ui.row(this);
-        header.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 8));
-        title = Ui.text(this, "", 22, R.color.text, true);
+        header.setPadding(Ui.dp(this, Ui.S1), Ui.dp(this, Ui.S2), Ui.dp(this, Ui.S1), Ui.dp(this, Ui.S2));
+        backBtn = Ui.iconButton(this, R.drawable.ic_back, "Kembali ke Download", v -> showDownloads());
+        header.addView(backBtn);
+        title = Ui.title(this, "", 22);
+        title.setPadding(Ui.dp(this, Ui.S3), 0, 0, 0);
         header.addView(title, Ui.weight(1));
         mapBtn = Ui.iconButton(this, R.drawable.ic_map, "Peta",
                 v -> startActivity(new Intent(this, MapActivity.class)));
@@ -126,6 +132,10 @@ public class MainActivity extends Activity implements Downloader.Listener {
                 v -> { if (inSettings) showDownloads(); else showSettings(); });
         header.addView(headerBtn);
         root.addView(header);
+        // Garis di bawah header muncul hanya saat isi digulir ke bawahnya.
+        headerLine = Ui.divider(this);
+        headerLine.setAlpha(0f);
+        root.addView(headerLine);
 
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
@@ -161,75 +171,102 @@ public class MainActivity extends Activity implements Downloader.Listener {
     private void showSettings() {
         inSettings = true;
         title.setText("Pengaturan");
-        mapBtn.setVisibility(View.GONE);
-        helpBtn.setVisibility(View.GONE);
-        headerBtn.setImageResource(R.drawable.ic_back);
-        headerBtn.setContentDescription("Kembali");
+        title.setPadding(0, 0, 0, 0);
+        backBtn.setVisibility(View.VISIBLE);
+        Ui.setActive(headerBtn, true);
+        headerBtn.setContentDescription("Pengaturan (sedang dibuka). Ketuk untuk kembali");
+        swap(settings.build());
+    }
+
+    /** Ganti isi layar dengan fade singkat, supaya perpindahan halaman terasa. */
+    private void swap(View next) {
         content.removeAllViews();
-        content.addView(settings.build());
+        content.addView(next);
+        scrolled(0);
+        if (Ui.motion()) {
+            next.setAlpha(0f);
+            next.animate().alpha(1f).setDuration(160).start();
+        }
+    }
+
+    /** Dipanggil saat isi layar digulir. */
+    void scrolled(int y) {
+        float want = y > 0 ? 1f : 0f;
+        if (headerLine.getAlpha() != want) headerLine.animate().alpha(want).setDuration(120).start();
+    }
+
+    /** Pesan di bawah layar, di atas bilah bawah bila ada. */
+    void snack(int icon, int colorRes, String msg, String action, Runnable onAction) {
+        int off = !inSettings && bottomBar != null && bottomBar.getVisibility() == View.VISIBLE ? bottomBar.getHeight() + 1 : 0;
+        Ui.snack(content, off, icon, colorRes, msg, action, onAction);
     }
 
     void showDownloads() {
         inSettings = false;
         title.setText("Download");
-        mapBtn.setVisibility(View.VISIBLE);
-        helpBtn.setVisibility(View.VISIBLE);
-        headerBtn.setImageResource(R.drawable.ic_settings);
+        title.setPadding(Ui.dp(this, Ui.S3), 0, 0, 0);
+        backBtn.setVisibility(View.GONE);
+        Ui.setActive(headerBtn, false);
         headerBtn.setContentDescription("Pengaturan");
-        content.removeAllViews();
 
         LinearLayout screen = Ui.col(this);
 
-        search = Ui.textInput(this, "Cari ESP…", "");
-        search.setBackground(Ui.round(this, R.color.card, 12));
-        search.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        search.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable s) { applyFilter(); }
-        });
-        screen.addView(search, Ui.margins(this, 16, 0, 16, 8));
+        search = Ui.search(this, "Cari ESP atau SSID", this::applyFilter);
+        screen.addView(search, Ui.margins(this, Ui.S4, Ui.S1, Ui.S4, Ui.S3));
 
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         cardsBox = Ui.col(this);
-        cardsBox.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 12));
+        cardsBox.setPadding(Ui.dp(this, Ui.S4), 0, Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S4));
+        cardsBox.setClipToPadding(false);
         scroll.addView(cardsBox);
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> { scrolled(y); revealVisible(); });
         screen.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
 
         // Layar kosong: jelaskan langkah pertama dan beri tombolnya langsung.
         LinearLayout emptyBox = Ui.col(this);
         emptyBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        emptyBox.setPadding(Ui.dp(this, 24), Ui.dp(this, 56), Ui.dp(this, 24), 0);
-        TextView emptyTitle = Ui.text(this, "Belum ada ESP", 17, R.color.text, true);
+        emptyBox.setPadding(Ui.dp(this, Ui.S5), Ui.dp(this, 48), Ui.dp(this, Ui.S5), 0);
+        TextView emptyTitle = Ui.title(this, "Belum ada ESP", 18);
         emptyTitle.setGravity(Gravity.CENTER);
         emptyBox.addView(emptyTitle);
         TextView emptyText = Ui.text(this, "Daftarkan SSID dan password WiFi tiap ESP, lalu file CSV-nya bisa diunduh dari sini.",
                 14, R.color.sub, false);
         emptyText.setGravity(Gravity.CENTER);
-        emptyText.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16));
+        emptyText.setPadding(0, Ui.dp(this, Ui.S2), 0, Ui.dp(this, Ui.S5));
         emptyBox.addView(emptyText);
-        TextView emptyAdd = Ui.button(this, "Tambah ESP", true);
+        TextView emptyAdd = Ui.button(this, "Tambah ESP", true, R.drawable.ic_add);
         emptyAdd.setOnClickListener(v -> { showSettings(); settings.addNew(); });
         emptyBox.addView(emptyAdd);
-        TextView emptyGuide = Ui.text(this, "Lihat panduan", 14, R.color.accent, true);
-        emptyGuide.setGravity(Gravity.CENTER);
-        emptyGuide.setMinHeight(Ui.dp(this, 44));
-        emptyGuide.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
-        emptyGuide.setBackground(Ui.pressable(this, false));
+        TextView emptyGuide = Ui.button(this, "Lihat panduan", false, R.drawable.ic_help);
         emptyGuide.setOnClickListener(v -> openGuide());
-        emptyBox.addView(emptyGuide, Ui.margins(this, 0, 6, 0, 0));
+        emptyBox.addView(emptyGuide, Ui.margins(this, 0, Ui.S2, 0, 0));
         empty = emptyBox;
         cardsBox.addView(emptyBox);
+
+        // Pencarian tanpa hasil: sebut kata yang dicari dan beri jalan keluarnya.
+        LinearLayout nm = Ui.col(this);
+        nm.setGravity(Gravity.CENTER_HORIZONTAL);
+        nm.setPadding(Ui.dp(this, Ui.S5), Ui.dp(this, 40), Ui.dp(this, Ui.S5), 0);
+        noMatch = Ui.text(this, "", 15, R.color.sub, false);
+        noMatch.setGravity(Gravity.CENTER);
+        nm.addView(noMatch);
+        TextView clear = Ui.button(this, "Hapus pencarian", false, R.drawable.ic_close);
+        clear.setOnClickListener(v -> search.setText(""));
+        nm.addView(clear, Ui.margins(this, 0, Ui.S4, 0, 0));
+        noMatchBox = nm;
+        cardsBox.addView(nm);
 
         bottomLine = Ui.divider(this);
         screen.addView(bottomLine);
         LinearLayout bottom = Ui.row(this);
         bottomBar = bottom;
-        bottom.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 12));
+        bottom.setPadding(Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S3), Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S3));
         bottom.setBackgroundColor(Ui.color(this, R.color.card));
         summary = Ui.text(this, "", 13, R.color.sub, false);
+        summary.setCompoundDrawablePadding(Ui.dp(this, Ui.S2));
         bottom.addView(summary, Ui.weight(1));
-        allBtn = Ui.button(this, "Unduh semua", true);
+        bottom.addView(Ui.gap(this, Ui.S3));
+        allBtn = Ui.button(this, "Unduh semua", true, R.drawable.ic_download);
         allBtn.setOnClickListener(v -> {
             if (dl.isBusy()) dl.stopAll();
             else downloadAllVisible();
@@ -237,17 +274,33 @@ public class MainActivity extends Activity implements Downloader.Listener {
         bottom.addView(allBtn);
         screen.addView(bottom, Ui.lp(MATCH_PARENT, WRAP_CONTENT));
 
-        content.addView(screen);
+        swap(screen);
 
         cards.clear();
         for (Store.Esp e : store.all()) {
             Card c = new Card(e);
             cards.put(e.key, c);
-            cardsBox.addView(c.root, Ui.margins(this, 0, 6, 0, 6));
+            cardsBox.addView(c.root, Ui.margins(this, 0, 0, 0, Ui.S3));
             c.bind(e, dl.job(e.key));
+            Ui.hideForReveal(c.root);
         }
         applyFilter();
         onBusy(dl.isBusy());
+    }
+
+    /** Kartu yang masuk layar (saat dibuka atau digulir) muncul satu per satu dari bawah. */
+    private void revealVisible() {
+        if (scroll == null) return;
+        int bottom = scroll.getScrollY() + scroll.getHeight();
+        long delay = 0;
+        for (Store.Esp e : store.all()) {
+            Card c = cards.get(e.key);
+            if (c == null || c.root.getVisibility() != View.VISIBLE || c.revealed) continue;
+            if (c.root.getTop() > bottom) break;
+            c.revealed = true;
+            Ui.reveal(c.root, delay);
+            delay = Math.min(delay + 50, 250);
+        }
     }
 
     private void refreshAll() {
@@ -271,6 +324,9 @@ public class MainActivity extends Activity implements Downloader.Listener {
         }
         boolean none = cards.isEmpty();
         empty.setVisibility(none ? View.VISIBLE : View.GONE);
+        noMatchBox.setVisibility(!none && shown == 0 ? View.VISIBLE : View.GONE);
+        noMatch.setText("Tidak ada ESP yang cocok dengan \"" + search.getText().toString().trim() + "\".");
+        scroll.post(this::revealVisible);
         // Tanpa ESP, kolom cari dan bilah bawah tidak berguna.
         search.setVisibility(none ? View.GONE : View.VISIBLE);
         bottomBar.setVisibility(none ? View.GONE : View.VISIBLE);
@@ -301,18 +357,44 @@ public class MainActivity extends Activity implements Downloader.Listener {
         Store.Esp connected = ck != 0 ? store.find(ck) : null;
         if (dl.isBusy()) {
             int left = dl.pendingFull();
-            summary.setText(left > 0 ? "Mengunduh… sisa " + left + " ESP antri" : "Sedang bekerja…");
+            summary.setText(left > 0 ? "Mengunduh, " + left + " ESP lagi antri" : "Sedang bekerja");
+            spin(summary, true);
             allBtn.setText("Batalkan");
+            icon(allBtn, R.drawable.ic_close);
             allBtn.setEnabled(true);
-            allBtn.setAlpha(1f);
         } else {
             Object shown = allBtn.getTag();
             int n = shown instanceof Integer ? (Integer) shown : total;
             summary.setText(connected != null ? "Tersambung ke " + connected.id : total + " ESP terdaftar");
+            spin(summary, false);
             allBtn.setText(n == total ? "Unduh semua" : "Unduh " + n + " ESP");
+            icon(allBtn, R.drawable.ic_download);
             allBtn.setEnabled(n > 0);
-            allBtn.setAlpha(n > 0 ? 1f : 0.4f);
         }
+    }
+
+    /** Spinner kecil di depan teks: tanda ada proses yang berjalan. */
+    private void spin(TextView t, boolean on) {
+        Ui.Spin cur = t.getCompoundDrawablesRelative()[0] instanceof Ui.Spin ? (Ui.Spin) t.getCompoundDrawablesRelative()[0] : null;
+        if (on == (cur != null)) return;
+        if (on) {
+            Ui.Spin s = new Ui.Spin(Ui.color(this, R.color.accent), Ui.dp(this, 2));
+            int h = Math.round(t.getPaint().getFontSpacing());
+            s.setBounds(0, 0, h, h);
+            t.setCompoundDrawablesRelative(s, null, null, null);
+            s.start();
+        } else {
+            cur.stop();
+            t.setCompoundDrawablesRelative(null, null, null, null);
+        }
+    }
+
+    /** Ganti ikon tombol hanya bila berbeda (bind dipanggil sering). */
+    private static void icon(TextView b, int res) {
+        Object cur = b.getTag(R.id.tag_icon);
+        if (cur instanceof Integer && (Integer) cur == res && !(b.getCompoundDrawablesRelative()[0] instanceof Ui.Spin)) return;
+        Ui.loading(b, false);
+        Ui.setIcon(b, res);
     }
 
     // ---------------------------------------------------------------- Downloader.Listener
@@ -394,18 +476,20 @@ public class MainActivity extends Activity implements Downloader.Listener {
         final TextView name, ssid, chip, msg, btn, allFilesBtn, webBtn, mapOpenBtn;
         final LinearLayout actions;
         final List<FileRow> rows = new ArrayList<>();
+        boolean revealed;
+        int lastSt = -1;
 
         Card(Store.Esp e) {
             key = e.key;
             root = Ui.col(MainActivity.this);
             root.setBackground(Ui.round(MainActivity.this, R.color.card, 14));
-            int p = Ui.dp(MainActivity.this, 14);
+            int p = Ui.dp(MainActivity.this, Ui.S4);
             root.setPadding(p, p, p, p);
 
             LinearLayout top = Ui.row(MainActivity.this);
             LinearLayout names = Ui.col(MainActivity.this);
-            name = Ui.oneLine(Ui.text(MainActivity.this, "", 16, R.color.text, true), TextUtils.TruncateAt.END);
-            ssid = Ui.oneLine(Ui.text(MainActivity.this, "", 12, R.color.sub, false), TextUtils.TruncateAt.END);
+            name = Ui.oneLine(Ui.title(MainActivity.this, "", 17), TextUtils.TruncateAt.END);
+            ssid = Ui.oneLine(Ui.text(MainActivity.this, "", 13, R.color.sub, false), TextUtils.TruncateAt.END);
             names.addView(name);
             names.addView(ssid);
             top.addView(names, Ui.weight(1));
@@ -413,8 +497,8 @@ public class MainActivity extends Activity implements Downloader.Listener {
             chip.setPadding(Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 3),
                     Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 3));
             top.addView(chip);
-            top.addView(Ui.gap(MainActivity.this, 8));
-            btn = Ui.button(MainActivity.this, "Buka", false);
+            top.addView(Ui.gap(MainActivity.this, Ui.S2));
+            btn = Ui.button(MainActivity.this, "Buka", false, R.drawable.ic_wifi);
             btn.setOnClickListener(v -> {
                 if (dl.connectedKey() == key) dl.stopAll();
                 else withPermission(() -> dl.open(key));
@@ -429,26 +513,26 @@ public class MainActivity extends Activity implements Downloader.Listener {
             });
 
             msg = Ui.text(MainActivity.this, "", 12, R.color.sub, false);
-            msg.setPadding(0, Ui.dp(MainActivity.this, 6), 0, 0);
+            msg.setPadding(0, Ui.dp(MainActivity.this, Ui.S2), 0, 0);
             root.addView(msg);
 
             filesBox = Ui.col(MainActivity.this);
-            root.addView(filesBox, Ui.margins(MainActivity.this, 0, 6, 0, 0));
+            root.addView(filesBox, Ui.margins(MainActivity.this, 0, Ui.S2, 0, 0));
 
             // "Unduh semua (N)" punya baris sendiri: di sepertiga lebar, teksnya terpotong jadi dua baris.
-            allFilesBtn = Ui.button(MainActivity.this, "", true);
+            allFilesBtn = Ui.button(MainActivity.this, "", true, R.drawable.ic_download);
             allFilesBtn.setOnClickListener(v -> withPermission(() -> dl.downloadAllFiles(key)));
-            root.addView(allFilesBtn, Ui.margins(MainActivity.this, 0, 12, 0, 0));
+            root.addView(allFilesBtn, Ui.margins(MainActivity.this, 0, Ui.S3, 0, 0));
 
             actions = Ui.row(MainActivity.this);
-            webBtn = Ui.button(MainActivity.this, "Buka web", false);
+            webBtn = Ui.button(MainActivity.this, "Buka web", false, R.drawable.ic_globe);
             webBtn.setOnClickListener(v -> startActivity(new Intent(MainActivity.this, BrowserActivity.class)));
             actions.addView(webBtn, Ui.weight(1));
-            actions.addView(Ui.gap(MainActivity.this, 8));
-            mapOpenBtn = Ui.button(MainActivity.this, "Peta GPS", false);
+            actions.addView(Ui.gap(MainActivity.this, Ui.S2));
+            mapOpenBtn = Ui.button(MainActivity.this, "Peta GPS", false, R.drawable.ic_map);
             mapOpenBtn.setOnClickListener(v -> startActivity(new Intent(MainActivity.this, MapActivity.class)));
             actions.addView(mapOpenBtn, Ui.weight(1));
-            root.addView(actions, Ui.margins(MainActivity.this, 0, 8, 0, 0));
+            root.addView(actions, Ui.margins(MainActivity.this, 0, Ui.S2, 0, 0));
         }
 
         void bind(Store.Esp e, Downloader.Job j) {
@@ -485,8 +569,9 @@ public class MainActivity extends Activity implements Downloader.Listener {
 
             boolean waiting = !connected && j.active();  // sedang antri / menyambung
             btn.setText(connected ? "Putus" : "Buka");
-            btn.setEnabled(!waiting);
-            btn.setAlpha(waiting ? 0.4f : 1f);
+            if (waiting) Ui.loading(btn, true);
+            else icon(btn, connected ? R.drawable.ic_close : R.drawable.ic_wifi);
+            feedback(e, j);
 
             filesBox.setVisibility(show && !files.isEmpty() ? View.VISIBLE : View.GONE);
             boolean canAll = show && notDone > 0 && j.st != Downloader.DOWNLOADING;
@@ -513,10 +598,29 @@ public class MainActivity extends Activity implements Downloader.Listener {
             for (int i = 0; i < files.size(); i++) rows.get(i).bind(files.get(i));
         }
 
+        /** Konfirmasi saat status berubah: getar + pesan bila selesai, getar tolak bila gagal. */
+        private void feedback(Store.Esp e, Downloader.Job j) {
+            int prev = lastSt;
+            lastSt = j.st;
+            if (prev == -1 || prev == j.st) return;
+            if (j.st == Downloader.DONE) {
+                int ok = 0;
+                for (Downloader.FileState f : j.files) if (f.st == Downloader.F_OK) ok++;
+                snack(R.drawable.ic_check, R.color.ok, ok + " file dari " + e.id + " tersimpan di Download/ESP32Hub", null, null);
+            } else if (j.st == Downloader.ERROR) {
+                Ui.haptic(root, false);
+                Ui.shake(chip);
+            } else if (j.st == Downloader.READY && (prev == Downloader.CONNECTING || prev == Downloader.LISTING)) {
+                Ui.haptic(root, true);
+            }
+        }
+
         private void chip(String s, int colorRes) {
+            boolean changed = !s.contentEquals(chip.getText());
             chip.setText(s);
             Ui.chip(chip, colorRes);
             chip.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
+            if (changed && !s.isEmpty() && !s.endsWith("%")) Ui.pop(chip);
         }
     }
 
@@ -529,22 +633,26 @@ public class MainActivity extends Activity implements Downloader.Listener {
         final TextView action = Ui.text(MainActivity.this, "", 14, R.color.accent, true);
         final ProgressBar bar = Ui.bar(MainActivity.this);
         Downloader.FileState file;
+        int lastSt = -1;
 
         FileRow(long key) {
             this.key = key;
-            root.setPadding(Ui.dp(MainActivity.this, 4), Ui.dp(MainActivity.this, 10),
-                    Ui.dp(MainActivity.this, 4), Ui.dp(MainActivity.this, 10));
-            root.setMinimumHeight(Ui.dp(MainActivity.this, 52));
+            root.setPadding(Ui.dp(MainActivity.this, Ui.S1), Ui.dp(MainActivity.this, Ui.S3),
+                    Ui.dp(MainActivity.this, Ui.S1), Ui.dp(MainActivity.this, Ui.S3));
+            root.setMinimumHeight(Ui.dp(MainActivity.this, 56));
             root.setBackground(Ui.pressable(MainActivity.this, false));
+            Ui.pressFeel(root, 0.98f);
+            action.setLetterSpacing(-0.01f);
+            action.setCompoundDrawablePadding(Ui.dp(MainActivity.this, Ui.S1));
             LinearLayout line = Ui.row(MainActivity.this);
             LinearLayout texts = Ui.col(MainActivity.this);
             texts.addView(name);
             texts.addView(info);
             line.addView(texts, Ui.weight(1));
-            action.setPadding(Ui.dp(MainActivity.this, 10), 0, 0, 0);
+            action.setPadding(Ui.dp(MainActivity.this, Ui.S3), 0, 0, 0);
             line.addView(action);
             root.addView(line);
-            root.addView(bar, Ui.margins(MainActivity.this, 0, 6, 0, 0));
+            root.addView(bar, Ui.margins(MainActivity.this, 0, Ui.S2, 0, 0));
             bar.getLayoutParams().height = Ui.dp(MainActivity.this, 6);
             // Ketuk: file sudah ada -> buka (Google Sheets), belum -> unduh. Tekan lama: unduh ulang.
             root.setOnClickListener(v -> {
@@ -556,7 +664,8 @@ public class MainActivity extends Activity implements Downloader.Listener {
             root.setOnLongClickListener(v -> {
                 Downloader.FileState f = file;
                 if (f == null || f.st == Downloader.F_QUEUED || f.st == Downloader.F_RUN) return false;
-                toast("Mengunduh ulang " + Downloader.shortName(f.path));
+                Ui.haptic(v, true);
+                snack(R.drawable.ic_download, R.color.accent, "Mengunduh ulang " + Downloader.shortName(f.path), null, null);
                 withPermission(() -> dl.downloadFile(key, f));
                 return true;
             });
@@ -564,6 +673,8 @@ public class MainActivity extends Activity implements Downloader.Listener {
 
         void bind(Downloader.FileState f) {
             file = f;
+            int prev = lastSt;
+            lastSt = f.st;
             name.setText(Downloader.shortName(f.path));
             int permille = f.size > 0 ? (int) Math.min(1000, f.done * 1000 / f.size) : (f.st == Downloader.F_OK ? 1000 : 0);
             bar.setProgress(permille);
@@ -574,34 +685,40 @@ public class MainActivity extends Activity implements Downloader.Listener {
             switch (f.st) {
                 case Downloader.F_QUEUED:
                     info.setText(Ui.size(f.size));
-                    action(" Antri", R.color.warn);
+                    action("Antri", R.color.warn, 0);
                     break;
                 case Downloader.F_RUN:
                     if (f.size > 0) {
                         info.setText(Ui.size(f.done) + " / " + Ui.size(f.size));
-                        action(permille / 10 + "%", R.color.accent);
+                        action(permille / 10 + "%", R.color.accent, 0);
                     } else {  // ESP tidak mengirim Content-Length
                         info.setText(Ui.size(f.done) + " diterima");
-                        action("…", R.color.accent);
+                        action("…", R.color.accent, 0);
                     }
                     break;
                 case Downloader.F_OK:
                     info.setText(Ui.size(f.done) + " · " + (f.savedName != null ? f.savedName : "tersimpan"));
-                    action("✓ Buka", R.color.ok);
+                    action("Buka", R.color.ok, R.drawable.ic_check);
+                    // Baru selesai diunduh: tanda centang meletup dan HP bergetar pelan.
+                    if (prev == Downloader.F_RUN) { Ui.pop(action); Ui.haptic(action, true); }
                     break;
                 case Downloader.F_ERR:
                     info.setText(Ui.size(f.size) + " · gagal");
-                    action("Ulangi", R.color.err);
+                    action("Ulangi", R.color.err, R.drawable.ic_error);
                     break;
                 default:
                     info.setText(Ui.size(f.size));
-                    action("Unduh", R.color.accent);
+                    action("Unduh", R.color.accent, R.drawable.ic_download);
             }
         }
 
-        private void action(String s, int colorRes) {
-            action.setText(s.trim());
-            action.setTextColor(Ui.color(MainActivity.this, colorRes));
+        private void action(String s, int colorRes, int iconRes) {
+            action.setText(s);
+            int col = Ui.color(MainActivity.this, colorRes);
+            action.setTextColor(col);
+            Object cur = action.getTag(R.id.tag_icon);
+            if (!(cur instanceof Integer) || (Integer) cur != iconRes) Ui.setIcon(action, iconRes);
+            action.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(col));
         }
     }
 

@@ -7,9 +7,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -20,11 +23,16 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -61,17 +69,27 @@ public class MapActivity extends Activity {
 
     private static final int PICK = 7, REQ_LOC = 8;
     private static final long POLL_MS = 2000, POLL_SLOW_MS = 10000, PHONE_STALE_MS = 15000;
+    private static final int TAB_MAP = 0, TAB_LAYERS = 1, TAB_PINS = 2;
+    private static final String[] TAB_TITLES = {"Peta", "Lapisan peta", "Titik"};
 
     private Downloader dl;
     private MapView map;
-    private TextView sub, sensorStatus, phoneStatus, editHint, addPinBtn;
+    private TextView title, sub, sensorStatus, phoneStatus, editHint, addPinBtn, saveBtn, impBtn, pinDlBtn, layersLabel, pinsLabel;
+    private FrameLayout content;
+    private View mapPanel;
+    private final View[] pages = new View[3];
+    private final ImageView[] navIcons = new ImageView[3];
+    private final TextView[] navLabels = new TextView[3];
+    private LinearLayout layerList, pinList;
+    private int tab = TAB_MAP;
+    /** Lapisan PDF yang sedang dimuat dan perlu dipaskan ke layar setelah siap (Lihat di peta). */
+    private String fitWhenLoaded;
 
     /** Titik hanya boleh ditambah bila akurasi GPS HP sebaik ini (meter) atau lebih baik. */
     static final float MAX_ACCURACY_M = 5f;
-    private LinearLayout normalBar, editBar;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private boolean resumed, polling, editMode, busy;
+    private boolean resumed, polling, busy;
 
     /** Semua lapisan (tampil + disembunyikan), urutan bawah -> atas. */
     private final List<GeoFile.Layer> layers = new ArrayList<>();
@@ -101,66 +119,44 @@ public class MapActivity extends Activity {
         root.setFitsSystemWindows(true);
 
         LinearLayout header = Ui.row(this);
-        header.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
-        header.addView(Ui.iconButton(this, R.drawable.ic_back, "Kembali", v -> onBackPressed()));
+        header.setPadding(Ui.dp(this, Ui.S1), Ui.dp(this, Ui.S1), Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S1));
+        header.addView(Ui.iconButton(this, R.drawable.ic_back, "Kembali", v -> finish()));
         LinearLayout names = Ui.col(this);
-        names.addView(Ui.text(this, "Peta", 18, R.color.text, true));
+        title = Ui.title(this, "Peta", 18);
+        names.addView(title);
         sub = Ui.oneLine(Ui.text(this, "", 12, R.color.sub, false), TextUtils.TruncateAt.END);
         names.addView(sub);
         header.addView(names, Ui.weight(1));
-        TextView imp = Ui.button(this, "Impor", true);
-        imp.setOnClickListener(v -> pickFile());
-        header.addView(imp);
         root.addView(header);
-
-        map = new MapView(this);
-        map.setOnTap(this::onMapTap);
-        root.addView(map, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
-
         root.addView(Ui.divider(this));
-        LinearLayout bottom = Ui.col(this);
-        bottom.setBackgroundColor(Ui.color(this, R.color.card));
-        bottom.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 12));
-        sensorStatus = Ui.text(this, "", 13, R.color.sub, false);
-        phoneStatus = Ui.text(this, "", 13, R.color.sub, false);
-        bottom.addView(sensorStatus);
-        bottom.addView(phoneStatus);
 
-        normalBar = Ui.row(this);
-        addBtn(normalBar, "Lapisan", false, v -> showLayers());
-        addBtn(normalBar, "Semua", false, v -> map.fitAll());
-        addBtn(normalBar, "Lokasi", false, v -> goToLocation());
-        addBtn(normalBar, "+ Titik", true, v -> setEditMode(true));
-        bottom.addView(normalBar, Ui.margins(this, 0, 10, 0, 0));
-
-        LinearLayout edit = Ui.col(this);
-        editHint = Ui.text(this, "", 13, R.color.text, false);
-        edit.addView(editHint);
-        LinearLayout eb = Ui.row(this);
-        addPinBtn = addBtn(eb, "Tambah titik", true, v -> addPinHere());
-        addBtn(eb, "Simpan peta", false, v -> askSave());
-        addBtn(eb, "Selesai", false, v -> setEditMode(false));
-        edit.addView(eb, Ui.margins(this, 0, 8, 0, 0));
-        editBar = edit;
-        bottom.addView(editBar, Ui.margins(this, 0, 10, 0, 0));
-        root.addView(bottom, Ui.lp(MATCH_PARENT, WRAP_CONTENT));
+        content = new FrameLayout(this);  // halaman tab + tempat pesan konfirmasi
+        pages[TAB_MAP] = buildMapPage();
+        pages[TAB_LAYERS] = buildLayersPage();
+        pages[TAB_PINS] = buildPinsPage();
+        for (View p : pages) content.addView(p, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+        root.addView(content, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
+        root.addView(Ui.divider(this));
+        root.addView(buildNav());
 
         setContentView(root);
         MainActivity.applyBars(this);
 
         Set<String> h = prefs().getStringSet("hidden", null);
         if (h != null) hidden.addAll(h);
+        emptyTrash();
         loadPins();
         map.setPins(pins);
-        setEditMode(b != null && b.getBoolean("edit"));
+        renderPins();
         restoreLastFix();
+        showTab(b != null ? b.getInt("tab", TAB_MAP) : TAB_MAP, false);
         loadLayers();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putBoolean("edit", editMode);
+        out.putInt("tab", tab);
     }
 
     @Override
@@ -187,20 +183,218 @@ public class MapActivity extends Activity {
         super.onDestroy();
     }
 
+    /** Kembali dari tab Lapisan/Titik ke tab Peta dulu, baru keluar. */
     @Override
     public void onBackPressed() {
-        if (editMode) setEditMode(false);
+        if (tab != TAB_MAP) showTab(TAB_MAP, true);
         else super.onBackPressed();
     }
 
-    private TextView addBtn(LinearLayout row, String label, boolean primary, View.OnClickListener l) {
-        if (row.getChildCount() > 0) row.addView(Ui.gap(this, 8));
-        TextView b = Ui.button(this, label, primary);
-        b.setOnClickListener(l);
-        b.setPadding(Ui.dp(this, 6), b.getPaddingTop(), Ui.dp(this, 6), b.getPaddingBottom());
-        b.setSingleLine(true);
-        row.addView(b, Ui.weight(1));
-        return b;
+    // ------------------------------------------------------------------ susunan layar
+
+    /** Tab Peta: peta penuh, tombol mengambang (lokasi, semua), panel status + Tambah titik di bawah. */
+    private View buildMapPage() {
+        LinearLayout col = Ui.col(this);
+        FrameLayout box = new FrameLayout(this);
+        map = new MapView(this);
+        map.setOnTap(this::onMapTap);
+        box.addView(map);
+        LinearLayout fabs = Ui.col(this);
+        fabs.addView(fab(R.drawable.ic_my_location, "Ke lokasi sensor atau HP", v -> goToLocation()));
+        fabs.addView(fab(R.drawable.ic_fit, "Tampilkan semua", v -> map.fitAll()), Ui.margins(this, 0, Ui.S2, 0, 0));
+        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        int m = Ui.dp(this, Ui.S3);
+        fp.setMargins(m, m, m, m);
+        box.addView(fabs, fp);
+        col.addView(box, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
+
+        col.addView(Ui.divider(this));
+        LinearLayout panel = Ui.col(this);
+        panel.setBackgroundColor(Ui.color(this, R.color.card));
+        panel.setPadding(Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S3), Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S4));
+        sensorStatus = Ui.text(this, "", 13, R.color.sub, false);
+        phoneStatus = Ui.text(this, "", 13, R.color.sub, false);
+        panel.addView(sensorStatus);
+        panel.addView(phoneStatus);
+        editHint = Ui.text(this, "", 13, R.color.text, false);
+        panel.addView(editHint, Ui.margins(this, 0, Ui.S2, 0, 0));
+        addPinBtn = Ui.button(this, "Tambah titik di posisi saya", true, R.drawable.ic_pin);
+        addPinBtn.setOnClickListener(v -> addPinHere());
+        panel.addView(addPinBtn, Ui.margins(this, 0, Ui.S3, 0, 0));
+        mapPanel = panel;
+        col.addView(panel, Ui.lp(MATCH_PARENT, WRAP_CONTENT));
+        return col;
+    }
+
+    /** Tombol bulat kecil di atas peta. Bayangan tipis karena memang mengambang di atas peta. */
+    private ImageView fab(int icon, String desc, View.OnClickListener l) {
+        ImageView v = Ui.iconButton(this, icon, desc, l);
+        GradientDrawable g = Ui.round(this, R.color.card, 12);
+        g.setStroke(Ui.dp(this, 1), Ui.color(this, R.color.line));
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(Ui.color(this, R.color.press)), g, null));
+        v.setElevation(Ui.dp(this, 2));
+        int p = Ui.dp(this, 10);
+        v.setPadding(p, p, p, p);
+        v.setLayoutParams(Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44)));
+        return v;
+    }
+
+    private ScrollView scrollPage(LinearLayout body) {
+        ScrollView s = new ScrollView(this);
+        s.setFillViewport(true);
+        body.setPadding(Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S5));
+        s.addView(body);
+        return s;
+    }
+
+    private TextView section() {
+        TextView t = Ui.text(this, "", 13, R.color.sub, true);
+        t.setPadding(Ui.dp(this, Ui.S1), Ui.dp(this, Ui.S5), 0, Ui.dp(this, Ui.S2));
+        return t;
+    }
+
+    private View buildLayersPage() {
+        LinearLayout body = Ui.col(this);
+        impBtn = Ui.button(this, "Impor peta", true, R.drawable.ic_add);
+        impBtn.setOnClickListener(v -> pickFile());
+        body.addView(impBtn, Ui.lp(MATCH_PARENT, WRAP_CONTENT));
+        body.addView(Ui.text(this, "GeoJSON, KML, KMZ, atau GeoPDF. Peta disimpan di HP, jadi tetap tampil tanpa internet.",
+                13, R.color.sub, false), Ui.margins(this, Ui.S1, Ui.S2, Ui.S1, 0));
+        layersLabel = section();
+        body.addView(layersLabel);
+        layerList = Ui.col(this);
+        body.addView(layerList);
+        return scrollPage(body);
+    }
+
+    private View buildPinsPage() {
+        LinearLayout body = Ui.col(this);
+        LinearLayout acts = Ui.row(this);
+        pinDlBtn = Ui.button(this, "Unduh titik", true, R.drawable.ic_download);
+        pinDlBtn.setOnClickListener(v -> askDownloadPins());
+        acts.addView(pinDlBtn, Ui.weight(1));
+        acts.addView(Ui.gap(this, Ui.S2));
+        saveBtn = Ui.button(this, "Simpan jadi peta", false, R.drawable.ic_map);
+        saveBtn.setOnClickListener(v -> askSave());
+        acts.addView(saveBtn, Ui.weight(1));
+        body.addView(acts);
+        body.addView(Ui.text(this, "Unduh titik: data GeoJSON atau CSV. Simpan jadi peta: peta yang tampil + titik menjadi satu file peta baru.",
+                13, R.color.sub, false), Ui.margins(this, Ui.S1, Ui.S2, Ui.S1, 0));
+        pinsLabel = section();
+        body.addView(pinsLabel);
+        pinList = Ui.col(this);
+        body.addView(pinList);
+        return scrollPage(body);
+    }
+
+    /** Bilah navigasi bawah: Peta / Lapisan / Titik. Tab aktif: ikon beraksen di atas latar aksen pudar + label tebal. */
+    private View buildNav() {
+        LinearLayout nav = Ui.row(this);
+        nav.setBackgroundColor(Ui.color(this, R.color.card));
+        nav.setPadding(0, Ui.dp(this, Ui.S2), 0, Ui.dp(this, Ui.S2));
+        int[] icons = {R.drawable.ic_map, R.drawable.ic_layers, R.drawable.ic_pin};
+        String[] names = {"Peta", "Lapisan", "Titik"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            LinearLayout item = Ui.col(this);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            item.setMinimumHeight(Ui.dp(this, 56));
+            item.setBackground(Ui.pressable(this, true));
+            item.setContentDescription(names[i]);
+            ImageView ic = new ImageView(this);
+            ic.setImageResource(icons[i]);
+            int ph = Ui.dp(this, 16), pv = Ui.dp(this, 4);
+            ic.setPadding(ph, pv, ph, pv);
+            item.addView(ic, Ui.lp(Ui.dp(this, 56), Ui.dp(this, 32)));
+            TextView lab = Ui.text(this, names[i], 12, R.color.sub, false);
+            lab.setGravity(Gravity.CENTER);
+            item.addView(lab, Ui.margins(this, 0, Ui.S1, 0, 0));
+            item.setOnClickListener(v -> {
+                if (idx == tab) return;
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                showTab(idx, true);
+            });
+            Ui.pressFeel(item, 0.94f);
+            navIcons[i] = ic;
+            navLabels[i] = lab;
+            nav.addView(item, Ui.weight(1));
+        }
+        return nav;
+    }
+
+    private void showTab(int t, boolean animate) {
+        int prev = tab;
+        tab = t;
+        for (int i = 0; i < 3; i++) {
+            boolean on = i == t;
+            navIcons[i].setImageTintList(ColorStateList.valueOf(Ui.color(this, on ? R.color.accent : R.color.text)));
+            navIcons[i].setBackground(on ? Ui.round(this, R.color.accentTint, 16) : null);
+            navLabels[i].setTextColor(Ui.color(this, on ? R.color.accent : R.color.sub));
+            navLabels[i].setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            ((View) navIcons[i].getParent()).setSelected(on);
+            pages[i].setVisibility(on ? View.VISIBLE : View.GONE);
+        }
+        title.setText(TAB_TITLES[t]);
+        updateSub();
+        if (!animate || prev == t) return;
+        Ui.pop(navIcons[t]);
+        View p = pages[t];
+        if (Ui.motion()) {
+            p.setAlpha(0f);
+            p.animate().alpha(1f).setDuration(160).start();
+        }
+        if (t == TAB_LAYERS) revealRows(layerList);
+        else if (t == TAB_PINS) revealRows(pinList);
+    }
+
+    /** Baris daftar muncul berurutan saat tab dibuka. */
+    private void revealRows(LinearLayout list) {
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View r = list.getChildAt(i);
+            Ui.hideForReveal(r);
+            Ui.reveal(r, Math.min(i, 6) * 40L);
+        }
+    }
+
+    /** Kartu daftar dengan efek tekan. */
+    private LinearLayout card() {
+        LinearLayout c = Ui.col(this);
+        c.setBackground(Ui.round(this, R.color.card, 14));
+        c.setForeground(Ui.pressable(this, false));
+        c.setClipToOutline(true);
+        return c;
+    }
+
+    /** Tombol teks kecil di kartu (Lihat di peta, Unduh, Hapus), ikon setinggi baris teks. */
+    private TextView action(String s, int icon, int colorRes, View.OnClickListener l) {
+        TextView t = Ui.text(this, s, 14, colorRes, true);
+        ColorStateList cs = new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
+                new int[]{Ui.color(this, R.color.disabledText), Ui.color(this, colorRes)});
+        t.setTextColor(cs);
+        t.setCompoundDrawableTintList(cs);
+        t.setLetterSpacing(-0.01f);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setMinHeight(Ui.dp(this, 40));
+        t.setPadding(Ui.dp(this, Ui.S3), 0, Ui.dp(this, Ui.S3), 0);
+        t.setBackground(Ui.pressable(this, false));
+        Ui.setIcon(t, icon);
+        Ui.pressFeel(t, 0.96f);
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private View emptyCard(String msg, String actionText, View.OnClickListener l) {
+        LinearLayout c = Ui.col(this);
+        c.setBackground(Ui.round(this, R.color.card, 14));
+        c.setPadding(Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S3));
+        c.addView(Ui.text(this, msg, 14, R.color.sub, false));
+        if (actionText != null) {
+            TextView a = action(actionText, 0, R.color.accent, l);
+            a.setPadding(0, 0, Ui.dp(this, Ui.S3), 0);
+            c.addView(a, Ui.margins(this, 0, Ui.S1, 0, 0));
+        }
+        return c;
     }
 
     // ------------------------------------------------------------------ lapisan peta
@@ -211,9 +405,22 @@ public class MapActivity extends Activity {
         return d;
     }
 
+    /** Peta yang dihapus ditaruh di sini dulu supaya bisa diurungkan; dibersihkan saat layar Peta dibuka lagi. */
+    private File trashDir() {
+        File d = new File(getCacheDir(), "peta-terhapus");
+        if (!d.isDirectory()) d.mkdirs();
+        return d;
+    }
+
+    private void emptyTrash() {
+        File[] old = trashDir().listFiles();
+        if (old != null) for (File f : old) if (!f.delete()) f.deleteOnExit();
+    }
+
     /** Baca semua peta yang pernah diimpor. PDF yang disembunyikan tidak digambar (hemat memori). */
     private void loadLayers() {
         sub.setText("Memuat peta…");
+        Ui.loading(impBtn, true);
         io.execute(() -> {
             List<GeoFile.Layer> out = new ArrayList<>();
             List<String> bad = new ArrayList<>();
@@ -231,11 +438,12 @@ public class MapActivity extends Activity {
             }
             main.post(() -> {
                 if (isFinishing()) return;
+                Ui.loading(impBtn, false);
                 layers.clear();
                 layers.addAll(out);
                 applyLayers();
                 map.fitAll();
-                if (!bad.isEmpty()) toast("Tidak bisa dibaca: " + TextUtils.join(", ", bad));
+                if (!bad.isEmpty()) snack(R.drawable.ic_error, R.color.err, "Tidak bisa dibaca: " + TextUtils.join(", ", bad));
             });
         });
     }
@@ -279,6 +487,11 @@ public class MapActivity extends Activity {
         return u > 0 ? n.substring(u + 1) : n;
     }
 
+    private GeoFile.Layer findLayer(String file) {
+        for (GeoFile.Layer l : layers) if (l.file.equals(file)) return l;
+        return null;
+    }
+
     private List<GeoFile.Layer> visibleLayers() {
         List<GeoFile.Layer> v = new ArrayList<>();
         for (GeoFile.Layer l : layers) if (!hidden.contains(l.file) && !l.isEmpty()) v.add(l);
@@ -288,6 +501,7 @@ public class MapActivity extends Activity {
     private void applyLayers() {
         map.setLayers(visibleLayers());
         updateSub();
+        renderLayers();
     }
 
     private void saveHidden() {
@@ -295,10 +509,208 @@ public class MapActivity extends Activity {
     }
 
     private void updateSub() {
-        List<GeoFile.Layer> v = visibleLayers();
+        if (sub == null) return;
+        if (tab == TAB_PINS) {
+            sub.setText(pins.isEmpty() ? "Belum ada titik" : pins.size() + " titik, tersimpan di HP");
+            return;
+        }
+        int shown = 0;
+        for (GeoFile.Layer l : layers) if (!hidden.contains(l.file)) shown++;
         if (layers.isEmpty()) { sub.setText("Belum ada peta diimpor"); return; }
+        if (tab == TAB_LAYERS) { sub.setText(layers.size() + " peta, " + shown + " tampil"); return; }
+        List<GeoFile.Layer> v = visibleLayers();
         if (layers.size() == 1 && v.size() == 1) { sub.setText(v.get(0).name + " · " + v.get(0).summary()); return; }
-        sub.setText(v.size() == layers.size() ? layers.size() + " lapisan" : v.size() + " dari " + layers.size() + " lapisan tampil");
+        sub.setText(shown == layers.size() ? layers.size() + " lapisan" : shown + " dari " + layers.size() + " lapisan tampil");
+    }
+
+    /** Daftar di tab Lapisan: yang paling atas di peta tampil paling atas. */
+    private void renderLayers() {
+        if (layerList == null) return;
+        layerList.removeAllViews();
+        layersLabel.setText("Peta diimpor (" + layers.size() + ")");
+        if (layers.isEmpty()) {
+            layerList.addView(emptyCard("Belum ada peta. Ketuk Impor peta lalu pilih file dari HP.", null, null));
+            return;
+        }
+        for (int i = layers.size() - 1; i >= 0; i--) {
+            layerList.addView(layerRow(layers.get(i)), Ui.margins(this, 0, 0, 0, Ui.S3));
+        }
+    }
+
+    private View layerRow(GeoFile.Layer l) {
+        String file = l.file;
+        boolean shown = !hidden.contains(file);
+        LinearLayout card = card();
+        card.setPadding(Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S3), Ui.dp(this, Ui.S2), Ui.dp(this, Ui.S1));
+
+        LinearLayout top = Ui.row(this);
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(l.isPdf ? R.drawable.ic_map : R.drawable.ic_layers);
+        top.addView(ic, Ui.lp(Ui.dp(this, 24), Ui.dp(this, 24)));
+        top.addView(Ui.gap(this, Ui.S3));
+        LinearLayout names = Ui.col(this);
+        TextView name = Ui.oneLine(Ui.text(this, l.name, 16, R.color.text, true), TextUtils.TruncateAt.MIDDLE);
+        name.setLetterSpacing(-0.01f);
+        TextView info = Ui.oneLine(Ui.text(this, "", 13, R.color.sub, false), TextUtils.TruncateAt.END);
+        names.addView(name);
+        names.addView(info);
+        top.addView(names, Ui.weight(1));
+        Switch sw = new Switch(this);
+        sw.setContentDescription("Tampilkan " + l.name + " di peta");
+        top.addView(sw);
+        card.addView(top);
+
+        Runnable paint = () -> {
+            boolean on = !hidden.contains(file);
+            GeoFile.Layer cur = findLayer(file);
+            ic.setImageTintList(ColorStateList.valueOf(Ui.color(this, on ? R.color.accent : R.color.sub)));
+            name.setTextColor(Ui.color(this, on ? R.color.text : R.color.sub));
+            String s = cur == null ? "" : cur.isPdf && cur.image == null ? "peta PDF" : cur.summary();
+            info.setText(on ? s : s + " · disembunyikan");
+        };
+        paint.run();
+        sw.setChecked(shown);
+        sw.setOnCheckedChangeListener((b, on) -> {
+            setShown(file, on);
+            paint.run();
+        });
+
+        LinearLayout acts = Ui.row(this);
+        acts.setPadding(Ui.dp(this, 36) - Ui.dp(this, Ui.S3), 0, 0, 0);  // sejajar dengan nama, di bawah ikon
+        acts.addView(action("Lihat di peta", R.drawable.ic_fit, R.color.accent, v -> {
+            if (!sw.isChecked()) sw.setChecked(true);
+            showOnMap(file);
+        }));
+        TextView down = action("Unduh", R.drawable.ic_download, R.color.accent, null);
+        down.setOnClickListener(v -> downloadLayer(file, down));
+        acts.addView(down);
+        acts.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        acts.addView(action("Hapus", R.drawable.ic_delete, R.color.err, v -> removeLayer(file)));
+        card.addView(acts, Ui.margins(this, 0, Ui.S1, 0, 0));
+
+        card.setOnClickListener(v -> sw.toggle());
+        return card;
+    }
+
+    private void setShown(String file, boolean on) {
+        GeoFile.Layer l = findLayer(file);
+        if (l == null) return;
+        if (on) {
+            if (!hidden.remove(file)) return;
+            if (l.isPdf && l.image == null) loadPdf(l);
+        } else {
+            if (!hidden.add(file)) return;
+        }
+        saveHidden();
+        map.setLayers(visibleLayers());
+        updateSub();
+        releaseHiddenImages();
+    }
+
+    private void loadPdf(GeoFile.Layer stub) {
+        io.execute(() -> {
+            try {
+                GeoFile.Layer full = readFile(new File(mapsDir(), stub.file));
+                main.post(() -> {
+                    int at = layers.indexOf(stub);
+                    if (at < 0) return;
+                    layers.set(at, full);
+                    map.setLayers(visibleLayers());
+                    updateSub();
+                    if (stub.file.equals(fitWhenLoaded)) { fitWhenLoaded = null; map.fitLayer(full); }
+                });
+            } catch (IOException | RuntimeException e) {
+                main.post(() -> snack(R.drawable.ic_error, R.color.err, "Gagal memuat " + stub.name + ": " + e.getMessage()));
+            }
+        });
+    }
+
+    /** Gambar PDF yang disembunyikan dilepas dari memori (dimuat lagi saat ditampilkan). */
+    private void releaseHiddenImages() {
+        for (int i = 0; i < layers.size(); i++) {
+            GeoFile.Layer l = layers.get(i);
+            if (l.image != null && hidden.contains(l.file)) {
+                Bitmap b = l.image;
+                GeoFile.Layer s = stub(new File(mapsDir(), l.file));
+                s.name = l.name;
+                layers.set(i, s);
+                b.recycle();
+            }
+        }
+    }
+
+    private void showOnMap(String file) {
+        showTab(TAB_MAP, true);
+        GeoFile.Layer l = findLayer(file);
+        if (l != null && l.isEmpty()) fitWhenLoaded = file;  // PDF masih dimuat
+        else map.post(() -> map.fitLayer(findLayer(file)));
+    }
+
+    /** Salinan file peta asli ke Download/ESP32Hub/Peta/, untuk dikirim atau dibuka di aplikasi lain. */
+    private void downloadLayer(String file, TextView btn) {
+        GeoFile.Layer l = findLayer(file);
+        if (l == null) return;
+        String name = l.name;
+        Ui.loading(btn, true);
+        io.execute(() -> {
+            String saved = null, err = null;
+            try (InputStream in = new FileInputStream(new File(mapsDir(), file))) {
+                byte[] data = GeoFile.readLimited(in);
+                saved = MapExport.saveToDownloads(this, name, mimeOf(name, data), data);
+            } catch (IOException | RuntimeException e) {
+                err = e.getMessage() != null ? e.getMessage() : e.toString();
+            }
+            String fs = saved, fe = err;
+            main.post(() -> {
+                if (isFinishing()) return;
+                Ui.loading(btn, false);
+                if (fs != null) snack(R.drawable.ic_check, R.color.ok, "Tersimpan di Download/ESP32Hub/Peta/" + fs);
+                else snack(R.drawable.ic_error, R.color.err, "Gagal mengunduh " + name + ": " + fe);
+            });
+        });
+    }
+
+    private static String mimeOf(String name, byte[] data) {
+        String n = name.toLowerCase(Locale.ROOT);
+        if (GeoPdf.isPdf(data)) return "application/pdf";
+        if (n.endsWith(".kml")) return "application/vnd.google-earth.kml+xml";
+        if (n.endsWith(".kmz")) return "application/vnd.google-earth.kmz";
+        if (n.endsWith(".json") || n.endsWith(".geojson")) return "application/geo+json";
+        return "application/octet-stream";
+    }
+
+    /** Hapus tanpa dialog: file dipindah ke tempat sampah dulu, jadi bisa diurungkan dari pesan di bawah. */
+    private void removeLayer(String file) {
+        GeoFile.Layer l = findLayer(file);
+        if (l == null) return;
+        File f = new File(mapsDir(), file);
+        File t = new File(trashDir(), file);
+        if (f.exists() && !f.renameTo(t)) {
+            snack(R.drawable.ic_error, R.color.err, "Gagal menghapus " + l.name);
+            return;
+        }
+        int at = layers.indexOf(l);
+        boolean wasHidden = hidden.remove(file);
+        layers.remove(l);
+        saveHidden();
+        applyLayers();
+        Ui.snack(content, snackOffset(), R.drawable.ic_check, R.color.sub, l.name + " dihapus", "Urungkan", () -> {
+            if (!t.renameTo(f)) { snack(R.drawable.ic_error, R.color.err, "Tidak bisa dikembalikan"); return; }
+            io.execute(() -> {
+                try {
+                    GeoFile.Layer back = wasHidden && isPdfFile(f) ? stub(f) : readFile(f);
+                    main.post(() -> {
+                        if (isFinishing()) return;
+                        layers.add(Math.min(at, layers.size()), back);
+                        if (wasHidden) { hidden.add(file); saveHidden(); }
+                        applyLayers();
+                        Ui.haptic(content, true);
+                    });
+                } catch (IOException | RuntimeException e) {
+                    main.post(() -> snack(R.drawable.ic_error, R.color.err, "Tidak bisa dikembalikan: " + e.getMessage()));
+                }
+            });
+        });
     }
 
     private void pickFile() {
@@ -308,7 +720,7 @@ public class MapActivity extends Activity {
         try {
             startActivityForResult(i, PICK);
         } catch (android.content.ActivityNotFoundException e) {
-            toast("Tidak ada aplikasi pemilih file di HP ini");
+            snack(R.drawable.ic_error, R.color.err, "Tidak ada aplikasi pemilih file di HP ini");
         }
     }
 
@@ -319,6 +731,7 @@ public class MapActivity extends Activity {
         Uri uri = data.getData();
         String name = queryName(uri);
         sub.setText("Membaca " + name + "…");
+        Ui.loading(impBtn, true);
         io.execute(() -> {
             String err = null;
             GeoFile.Layer layer = null;
@@ -332,8 +745,10 @@ public class MapActivity extends Activity {
             String fe = err;
             main.post(() -> {
                 if (isFinishing()) return;
+                Ui.loading(impBtn, false);
                 if (l == null) {
                     updateSub();
+                    Ui.haptic(impBtn, false);
                     new AlertDialog.Builder(this)
                             .setTitle("Gagal mengimpor " + name)
                             .setMessage(fe + "\n\nYang didukung: GeoJSON (.geojson/.json), KML, KMZ, dan GeoPDF (PDF berkoordinat).")
@@ -344,10 +759,31 @@ public class MapActivity extends Activity {
                 layers.add(l);
                 applyLayers();
                 map.fitAll();
-                toast("Diimpor: " + l.summary() + (l.skipped > 0 ? " (" + l.skipped + " elemen dilewati)" : "")
-                        + (l.note.isEmpty() ? "" : "\nCatatan: " + l.note));
+                flash(layerList.getChildAt(0));  // baris baru ada di paling atas
+                boolean partial = l.skipped > 0 || !l.note.isEmpty();
+                Ui.snack(content, snackOffset(), partial ? R.drawable.ic_warn : R.drawable.ic_check, partial ? R.color.warn : R.color.ok,
+                        "Diimpor: " + l.summary() + (l.skipped > 0 ? " (" + l.skipped + " elemen dilewati)" : "")
+                        + (l.note.isEmpty() ? "" : "\nCatatan: " + l.note),
+                        "Lihat", () -> showOnMap(l.file));
             });
         });
+    }
+
+    /** Baris yang baru ditambah berkedip aksen pudar sebagai konfirmasi. */
+    private void flash(View row) {
+        if (row == null || !Ui.motion()) return;
+        android.graphics.drawable.ColorDrawable fg = new android.graphics.drawable.ColorDrawable(Ui.color(this, R.color.accentTint));
+        View target = row;
+        android.graphics.drawable.Drawable old = target.getForeground();
+        target.setForeground(fg);
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofInt(255, 0);
+        a.setDuration(900);
+        a.setStartDelay(200);
+        a.addUpdateListener(x -> fg.setAlpha((Integer) x.getAnimatedValue()));
+        a.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator an) { target.setForeground(old); }
+        });
+        a.start();
     }
 
     /** Simpan salinan di aplikasi lalu baca (PDF hanya bisa digambar dari file). Dipanggil di thread io. */
@@ -376,130 +812,19 @@ public class MapActivity extends Activity {
         return p != null ? p : "peta";
     }
 
-    /** Daftar lapisan: centang = tampil. Hapus lewat tombol terpisah. */
-    private void showLayers() {
-        if (layers.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Lapisan peta")
-                    .setMessage("Belum ada peta. Ketuk Impor lalu pilih file .geojson, .json, .kml, .kmz, atau GeoPDF (.pdf).\n"
-                            + "Peta disimpan di HP, jadi tetap tampil tanpa internet.")
-                    .setPositiveButton("Impor", (d, w) -> pickFile())
-                    .setNegativeButton("Tutup", null)
-                    .show();
-            return;
-        }
-        String[] items = new String[layers.size()];
-        boolean[] checked = new boolean[layers.size()];
-        for (int i = 0; i < layers.size(); i++) {
-            GeoFile.Layer l = layers.get(i);
-            items[i] = l.name + "  ·  " + l.summary();
-            checked[i] = !hidden.contains(l.file);
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Lapisan (centang = tampil)")
-                .setMultiChoiceItems(items, checked, (d, which, on) -> checked[which] = on)
-                .setPositiveButton("Terapkan", (d, w) -> applyVisibility(checked))
-                .setNeutralButton("Hapus…", (d, w) -> chooseRemove())
-                .setNegativeButton("Batal", null)
-                .show();
-    }
-
-    private void applyVisibility(boolean[] checked) {
-        List<GeoFile.Layer> toLoad = new ArrayList<>();
-        for (int i = 0; i < checked.length && i < layers.size(); i++) {
-            GeoFile.Layer l = layers.get(i);
-            if (checked[i]) {
-                hidden.remove(l.file);
-                if (l.isPdf && l.image == null) toLoad.add(l);
-            } else {
-                hidden.add(l.file);
-            }
-        }
-        saveHidden();
-        applyLayers();
-        releaseHiddenImages();
-        if (toLoad.isEmpty()) return;
-        sub.setText("Memuat peta PDF…");
-        io.execute(() -> {
-            for (GeoFile.Layer stub : toLoad) {
-                try {
-                    GeoFile.Layer full = readFile(new File(mapsDir(), stub.file));
-                    main.post(() -> {
-                        int at = layers.indexOf(stub);
-                        if (at >= 0) layers.set(at, full);
-                        applyLayers();
-                    });
-                } catch (IOException | RuntimeException e) {
-                    main.post(() -> toast("Gagal memuat " + stub.name + ": " + e.getMessage()));
-                }
-            }
-        });
-    }
-
-    /** Gambar PDF yang disembunyikan dilepas dari memori (dimuat lagi saat ditampilkan). */
-    private void releaseHiddenImages() {
-        for (int i = 0; i < layers.size(); i++) {
-            GeoFile.Layer l = layers.get(i);
-            if (l.image != null && hidden.contains(l.file)) {
-                Bitmap b = l.image;
-                GeoFile.Layer s = stub(new File(mapsDir(), l.file));
-                s.name = l.name;
-                layers.set(i, s);
-                b.recycle();
-            }
-        }
-    }
-
-    private void chooseRemove() {
-        String[] items = new String[layers.size()];
-        for (int i = 0; i < layers.size(); i++) items[i] = layers.get(i).name;
-        new AlertDialog.Builder(this)
-                .setTitle("Hapus lapisan mana?")
-                .setItems(items, (d, which) -> confirmRemove(layers.get(which)))
-                .setNegativeButton("Batal", null)
-                .show();
-    }
-
-    private void confirmRemove(GeoFile.Layer l) {
-        new AlertDialog.Builder(this)
-                .setTitle("Hapus " + l.name + "?")
-                .setMessage("Peta ini dihapus dari aplikasi. File asli di HP (dan salinan di Download) tidak ikut terhapus.")
-                .setPositiveButton("Hapus", (d, w) -> {
-                    File f = new File(mapsDir(), l.file);
-                    if (f.exists() && !f.delete()) { toast("Gagal menghapus"); return; }
-                    layers.remove(l);
-                    hidden.remove(l.file);
-                    saveHidden();
-                    applyLayers();
-                    if (l.image != null) l.image.recycle();
-                })
-                .setNegativeButton("Batal", null)
-                .show();
-    }
-
     // ------------------------------------------------------------------ titik buatan pengguna
 
-    private void setEditMode(boolean on) {
-        editMode = on;
-        normalBar.setVisibility(on ? View.GONE : View.VISIBLE);
-        editBar.setVisibility(on ? View.VISIBLE : View.GONE);
-        updateEditHint();
-    }
-
-    /** Petunjuk mode titik + akurasi GPS HP saat ini; tombol Tambah titik redup bila akurasi belum cukup. */
+    /** Petunjuk akurasi GPS HP saat ini; tombol Tambah titik tampak nonaktif bila akurasi belum cukup. */
     private void updateEditHint() {
         if (editHint == null) return;
         String why = accuracyProblem();
-        StringBuilder t = new StringBuilder();
-        if (why == null) {
-            t.append(String.format(Locale.US, "GPS HP siap (±%.1f m). Tekan Tambah titik di posisi Anda.", phoneFix.getAccuracy()));
-        } else {
-            t.append(why);
-        }
-        if (!pins.isEmpty()) t.append("\n").append(pins.size()).append(" titik baru · ketuk titik oranye untuk ganti nama/hapus.");
+        String t = why == null
+                ? String.format(Locale.US, "GPS HP siap (±%.1f m). Titik oranye di peta bisa diketuk untuk diubah.", phoneFix.getAccuracy())
+                : why;
         editHint.setText(t);
         editHint.setTextColor(Ui.color(this, why == null ? R.color.ok : R.color.warn));
-        if (addPinBtn != null) addPinBtn.setAlpha(why == null ? 1f : 0.45f);
+        // Tampak nonaktif, tapi tetap bisa diketuk untuk menjelaskan kenapa titik belum bisa ditambah.
+        if (addPinBtn != null) addPinBtn.setActivated(why != null);
     }
 
     /** null bila GPS HP siap untuk menambah titik, kalau tidak alasannya (dipakai juga sebagai peringatan). */
@@ -520,19 +845,15 @@ public class MapActivity extends Activity {
     private void onMapTap(double lon, double lat, float x, float y) {
         // titik hanya ditambah lewat tombol (posisi GPS HP), bukan dengan mengetuk peta
         int idx = map.pinAt(x, y);
-        if (idx < 0) return;
-        if (editMode) editPin(idx);
-        else {
-            MapView.Pin p = pins.get(idx);
-            toast((p.name.isEmpty() ? "Titik" : p.name) + "\n" + coord(p.lat, p.lon)
-                    + (p.acc > 0 ? String.format(Locale.US, " · ±%.1f m", p.acc) : ""));
-        }
+        if (idx >= 0) editPin(pins.get(idx));
     }
 
     /** Satu tekan: titik di posisi GPS HP dengan nama otomatis, hanya bila akurasi ≤ 5 m. */
     private void addPinHere() {
         String why = accuracyProblem();
         if (why != null) {
+            Ui.haptic(addPinBtn, false);
+            Ui.shake(editHint);
             new AlertDialog.Builder(this)
                     .setTitle("Titik tidak ditambahkan")
                     .setMessage(why)
@@ -551,34 +872,95 @@ public class MapActivity extends Activity {
         p.time = System.currentTimeMillis();
         pins.add(p);
         pinsChanged();
-        toast(String.format(Locale.US, "%s ditambahkan (±%.1f m)", p.name, p.acc));
+        Ui.pop(navIcons[TAB_PINS]);
+        Ui.snack(content, snackOffset(), R.drawable.ic_check, R.color.ok,
+                String.format(Locale.US, "%s ditambahkan (±%.1f m)", p.name, p.acc), "Ganti nama", () -> editPin(p));
     }
 
-    private void editPin(int idx) {
-        MapView.Pin p = pins.get(idx);
+    private void editPin(MapView.Pin p) {
         EditText in = Ui.textInput(this, "Nama titik", p.name);
         LinearLayout body = Ui.dialogBody(this);
-        body.addView(Ui.label(this, coord(p.lat, p.lon) + " · dibuat " + new SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(new Date(p.time))));
+        body.addView(Ui.label(this, coord(p.lat, p.lon) + (p.acc > 0 ? String.format(Locale.US, " · ±%.1f m", p.acc) : "")
+                + " · dibuat " + new SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(new Date(p.time))));
         body.addView(in);
         new AlertDialog.Builder(this)
                 .setTitle("Ubah titik")
                 .setView(body)
                 .setPositiveButton("Simpan", (d, w) -> {
-                    p.name = in.getText().toString().trim();
+                    String n = in.getText().toString().trim();
+                    if (n.equals(p.name)) return;
+                    p.name = n;
                     pinsChanged();
+                    snack(R.drawable.ic_check, R.color.ok, "Nama titik disimpan");
                 })
-                .setNeutralButton("Hapus titik", (d, w) -> {
-                    pins.remove(p);
-                    pinsChanged();
-                })
+                .setNeutralButton("Hapus titik", (d, w) -> removePin(p))
                 .setNegativeButton("Batal", null)
                 .show();
+    }
+
+    private void removePin(MapView.Pin p) {
+        int at = pins.indexOf(p);
+        if (at < 0) return;
+        pins.remove(at);
+        pinsChanged();
+        Ui.snack(content, snackOffset(), R.drawable.ic_check, R.color.sub,
+                (p.name.isEmpty() ? "Titik" : p.name) + " dihapus", "Urungkan", () -> {
+                    pins.add(Math.min(at, pins.size()), p);
+                    pinsChanged();
+                    Ui.haptic(content, true);
+                });
     }
 
     private void pinsChanged() {
         map.setPins(pins);
         savePins();
         updateEditHint();
+        renderPins();
+        updateSub();
+    }
+
+    /** Daftar di tab Titik: yang terbaru di atas. Ketuk untuk melihatnya di peta. */
+    private void renderPins() {
+        if (pinList == null) return;
+        pinList.removeAllViews();
+        pinsLabel.setText("Titik ditambahkan (" + pins.size() + ")");
+        navLabels[TAB_PINS].setText(pins.isEmpty() ? "Titik" : "Titik (" + pins.size() + ")");
+        pinDlBtn.setEnabled(!pins.isEmpty());
+        saveBtn.setEnabled(!pins.isEmpty());
+        if (pins.isEmpty()) {
+            pinList.addView(emptyCard("Belum ada titik. Di tab Peta, tekan Tambah titik saat akurasi GPS HP ≤ "
+                    + (int) MAX_ACCURACY_M + " m.", "Ke tab Peta", v -> showTab(TAB_MAP, true)));
+            return;
+        }
+        SimpleDateFormat when = new SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault());
+        for (int i = pins.size() - 1; i >= 0; i--) {
+            MapView.Pin p = pins.get(i);
+            LinearLayout card = card();
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S3), Ui.dp(this, Ui.S1), Ui.dp(this, Ui.S3));
+            ImageView ic = new ImageView(this);
+            ic.setImageResource(R.drawable.ic_pin);
+            ic.setImageTintList(ColorStateList.valueOf(Ui.color(this, R.color.warn)));  // sama dengan warna titik di peta
+            card.addView(ic, Ui.lp(Ui.dp(this, 24), Ui.dp(this, 24)));
+            card.addView(Ui.gap(this, Ui.S3));
+            LinearLayout txt = Ui.col(this);
+            TextView n = Ui.oneLine(Ui.text(this, p.name.isEmpty() ? "Titik tanpa nama" : p.name, 16, R.color.text, true),
+                    TextUtils.TruncateAt.END);
+            n.setLetterSpacing(-0.01f);
+            txt.addView(n);
+            txt.addView(Ui.text(this, coord(p.lat, p.lon), 13, R.color.sub, false));
+            txt.addView(Ui.text(this, (p.acc > 0 ? String.format(Locale.US, "±%.1f m · ", p.acc) : "")
+                    + when.format(new Date(p.time)), 13, R.color.sub, false));
+            card.addView(txt, Ui.weight(1));
+            card.addView(Ui.iconButton(this, R.drawable.ic_edit, "Ubah atau hapus " + p.name, v -> editPin(p)));
+            card.setOnClickListener(v -> {
+                showTab(TAB_MAP, true);
+                map.post(() -> map.centerOn(p.lon, p.lat));
+            });
+            Ui.pressFeel(card, 0.98f);
+            pinList.addView(card, Ui.margins(this, 0, 0, 0, Ui.S3));
+        }
     }
 
     private void loadPins() {
@@ -610,9 +992,55 @@ public class MapActivity extends Activity {
         prefs().edit().putString("pins", a.toString()).apply();
     }
 
+    /** Unduh data titik saja: GeoJSON untuk aplikasi peta, CSV untuk Excel / Google Sheets. */
+    private void askDownloadPins() {
+        if (pins.isEmpty() || busy) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Unduh " + pins.size() + " titik sebagai")
+                .setItems(new String[]{"GeoJSON (QGIS, Google Earth, geojson.io)", "CSV (Excel, Google Sheets)"},
+                        (d, which) -> downloadPins(which == 1))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void downloadPins(boolean csv) {
+        busy = true;
+        List<MapView.Pin> snapshot = new ArrayList<>(pins);
+        String base = "Titik " + new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(new Date());
+        Ui.loading(pinDlBtn, true);
+        io.execute(() -> {
+            String saved = null, err = null;
+            try {
+                if (csv) {
+                    StringBuilder s = new StringBuilder("nama,lat,lon,akurasi_m,waktu\n");
+                    for (MapView.Pin p : snapshot) {
+                        s.append('"').append(p.name.replace("\"", "\"\"")).append('"')
+                                .append(String.format(Locale.US, ",%.7f,%.7f,%.1f,", p.lat, p.lon, p.acc))
+                                .append(MapExport.iso(p.time)).append('\n');
+                    }
+                    saved = MapExport.saveToDownloads(this, base + ".csv", "text/csv",
+                            s.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } else {
+                    MapExport.Result r = MapExport.geoJson(new ArrayList<>(), snapshot);
+                    saved = MapExport.saveToDownloads(this, base + ".geojson", r.mime, r.data);
+                }
+            } catch (IOException | RuntimeException e) {
+                err = e.getMessage() != null ? e.getMessage() : e.toString();
+            }
+            String fs = saved, fe = err;
+            main.post(() -> {
+                busy = false;
+                if (isFinishing()) return;
+                Ui.loading(pinDlBtn, false);
+                if (fs != null) snack(R.drawable.ic_check, R.color.ok, snapshot.size() + " titik tersimpan di Download/ESP32Hub/Peta/" + fs);
+                else snack(R.drawable.ic_error, R.color.err, "Gagal mengunduh titik: " + fe);
+            });
+        });
+    }
+
     private void askSave() {
         if (busy) return;
-        if (pins.isEmpty()) { toast("Belum ada titik. Ketuk peta untuk menambah titik dulu."); return; }
+        if (pins.isEmpty()) return;
         List<GeoFile.Layer> visible = visibleLayers();
         boolean hasPdf = false;
         for (GeoFile.Layer l : visible) if (l.image != null) hasPdf = true;
@@ -645,7 +1073,7 @@ public class MapActivity extends Activity {
         busy = true;
         List<MapView.Pin> snapshot = new ArrayList<>(pins);
         sub.setText("Menyimpan " + name + "…");
-        toast("Menyimpan peta…");
+        Ui.loading(saveBtn, true);
         io.execute(() -> {
             String err = null, saved = null, savedPts = null;
             GeoFile.Layer layer = null;
@@ -679,6 +1107,7 @@ public class MapActivity extends Activity {
             main.post(() -> {
                 busy = false;
                 if (isFinishing()) return;
+                Ui.loading(saveBtn, false);
                 if (l == null) {
                     updateSub();
                     new AlertDialog.Builder(this).setTitle("Peta tidak tersimpan").setMessage(fe).setPositiveButton("OK", null).show();
@@ -692,15 +1121,16 @@ public class MapActivity extends Activity {
                 pinsChanged();
                 applyLayers();
                 releaseHiddenImages();
-                setEditMode(false);
                 StringBuilder msg = new StringBuilder();
                 msg.append("Peta baru \"").append(l.name).append("\" sudah ditambahkan sebagai lapisan.");
                 if (fs != null) msg.append("\n\nSalinan: Download/ESP32Hub/Peta/").append(fs);
                 if (fp != null) msg.append("\n\nData titik (GeoJSON): Download/ESP32Hub/Peta/").append(fp);
                 if (fe != null) msg.append("\n\n").append(fe);
-                if (!visible.isEmpty()) msg.append("\n\nLapisan lama disembunyikan (bisa ditampilkan lagi lewat Lapisan).");
+                if (!visible.isEmpty()) msg.append("\n\nLapisan lama disembunyikan (bisa ditampilkan lagi di tab Lapisan).");
                 if (fo > 0) msg.append("\n\n").append(fo).append(" titik di luar area peta PDF tidak ikut tergambar.");
-                new AlertDialog.Builder(this).setTitle("Peta tersimpan").setMessage(msg).setPositiveButton("OK", null).show();
+                new AlertDialog.Builder(this).setTitle("Peta tersimpan").setMessage(msg)
+                        .setPositiveButton("Lihat di Lapisan", (d, w) -> showTab(TAB_LAYERS, true))
+                        .setNegativeButton("OK", null).show();
             });
         });
     }
@@ -805,7 +1235,7 @@ public class MapActivity extends Activity {
         if (g != null && map.gpsLive()) map.centerOn(g[0], g[1]);
         else if (p != null) map.centerOn(p[0], p[1]);
         else if (g != null) map.centerOn(g[0], g[1]);
-        else toast("Belum ada lokasi sensor maupun HP");
+        else snack(R.drawable.ic_warn, R.color.warn, "Belum ada lokasi sensor maupun HP");
     }
 
     // ------------------------------------------------------------------ GPS dari ESP
@@ -933,6 +1363,15 @@ public class MapActivity extends Activity {
         return s / 86400 + " hari lalu";
     }
 
+
+    private void snack(int icon, int colorRes, String s) {
+        Ui.snack(content, snackOffset(), icon, colorRes, s, null, null);
+    }
+
+    /** Di tab Peta pesan muncul di atas panel bawah, supaya tombol Tambah titik tetap terlihat. */
+    private int snackOffset() {
+        return tab == TAB_MAP && mapPanel != null ? mapPanel.getHeight() : 0;
+    }
 
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();

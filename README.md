@@ -50,27 +50,31 @@ Alamat yang mengandung kata seperti `delete`, `restart`, `set`, `save`, `config`
   - File bertanda **✓** diketuk untuk dibuka di Google Sheets (atau aplikasi CSV lain). Tekan lama untuk unduh ulang.
   - **Buka web**: membuka halaman web ESP di dalam aplikasi untuk melihat dashboard dan mengatur alat.
   - **Unduh semua** (bawah layar): unduh dari semua ESP yang tampil, satu per satu.
-- **Peta** (ikon peta di kanan atas, atau tombol **Peta GPS** di kartu ESP yang tersambung):
-  - **Impor**: pilih file peta **GeoJSON** (`.geojson`/`.json`), **KML**, **KMZ**, atau **GeoPDF** (`.pdf`). Bisa beberapa file (lapisan) sekaligus.
+- **Peta** (ikon peta di kanan atas, atau tombol **Peta GPS** di kartu ESP yang tersambung). Di bawah layar ada tiga tab:
+  **Peta** (peta + tombol Tambah titik), **Lapisan** (daftar peta yang diimpor), dan **Titik** (daftar titik yang ditambahkan).
+  - **Impor peta** (tab Lapisan): pilih file peta **GeoJSON** (`.geojson`/`.json`), **KML**, **KMZ**, atau **GeoPDF** (`.pdf`). Bisa beberapa file (lapisan) sekaligus.
     Peta disalin ke HP, jadi tetap tampil **tanpa internet**. Warna dari file (simplestyle GeoJSON, Style/StyleMap KML) ikut dipakai.
   - Titik biru **Sensor** = lokasi GPS sensor, dibaca tiap 2 detik dari `GET /gps` ESP yang sedang tersambung, dengan jejak gerakannya.
     Tanpa sambungan, posisi terakhir tetap tampil (abu-abu, "Sensor (terakhir)").
   - Titik hijau **HP** = lokasi HP sendiri (GPS HP, jalan tanpa internet), dengan lingkaran akurasi. Tampil bersama titik sensor,
     jadi bisa dipakai saat tidak ada sensor atau untuk berjalan menuju sensor. Aplikasi meminta izin lokasi saat Peta pertama dibuka.
-  - Geser dengan satu jari, cubit untuk zoom, ketuk dua kali untuk memperbesar. **Semua**: tampilkan seluruh peta.
-    **Lokasi**: ke sensor (bila sedang menerima posisi), kalau tidak ke lokasi HP.
-  - **Lapisan**: centang untuk menampilkan/menyembunyikan peta, **Hapus…** untuk menghapus dari aplikasi.
-  - **+ Titik** → **Tambah titik**: satu tekan menambah titik di posisi **GPS HP** saat ini, dengan nama otomatis
+  - Geser dengan satu jari, cubit untuk zoom, ketuk dua kali untuk memperbesar. Tombol bulat di kanan atas peta:
+    **lokasi** (ke sensor bila sedang menerima posisi, kalau tidak ke lokasi HP) dan **tampilkan semua**.
+  - **Tab Lapisan**: tiap peta punya sakelar tampil/sembunyi, **Lihat di peta** (zoom ke peta itu), **Unduh** (salinan file
+    asli ke `Download/ESP32Hub/Peta/`), dan **Hapus** (bisa diurungkan beberapa detik dari pesan di bawah layar).
+  - **Tambah titik di posisi saya** (tab Peta): satu tekan menambah titik di posisi **GPS HP** saat ini, dengan nama otomatis
     (Titik 1, Titik 2, … nomornya terus berlanjut). Titik **hanya bisa ditambah bila akurasi GPS HP ≤ 5 m**; kalau lebih dari
     5 m tombolnya redup dan muncul peringatan. Petunjuk di atas tombol menampilkan akurasi saat ini (hijau = siap, oranye = belum).
     Mengetuk peta tidak menambah titik. Ketuk titik oranye untuk mengganti nama atau menghapus.
     Titik tetap tersimpan walau aplikasi ditutup.
-  - **Simpan peta**: peta yang tampil + titik disimpan sebagai **file peta baru**:
+  - **Tab Titik**: daftar titik (nama, koordinat, akurasi, waktu). Ketuk untuk melihatnya di peta, ikon pensil untuk ganti nama/hapus.
+    **Unduh titik** menyimpan semua titik sebagai **GeoJSON** atau **CSV** (`nama,lat,lon,akurasi_m,waktu`) di `Download/ESP32Hub/Peta/`.
+  - **Simpan jadi peta** (tab Titik): peta yang tampil + titik disimpan sebagai **file peta baru**:
     - ada peta PDF yang tampil → **GeoPDF** baru (titik dan lapisan vektor digambar di atas peta PDF, koordinat ikut tersimpan);
     - tanpa PDF → **GeoJSON** baru berisi semua bentuk dari lapisan yang tampil + titik (warna ikut tersimpan).
     Peta baru langsung jadi lapisan di aplikasi (lapisan lama disembunyikan), dan salinannya ada di `Download/ESP32Hub/Peta/`
     untuk dikirim lewat WA atau dibuka di QGIS / Avenza / Google Earth.
-  - **Data titik (GeoJSON)**: centang "Simpan juga titik saja sebagai GeoJSON" (aktif bawaan) saat Simpan peta. Hasilnya
+  - **Data titik (GeoJSON)**: centang "Simpan juga titik saja sebagai GeoJSON" (aktif bawaan) saat Simpan jadi peta. Hasilnya
     `Download/ESP32Hub/Peta/<nama peta> - titik.geojson`, berisi titik saja dengan nama, `lat`, `lon`, waktu dibuat, dan `akurasi_m`,
     juga bila peta dasarnya PDF. Bisa dibuka di QGIS, geojson.io, atau diimpor lagi ke aplikasi ini.
   - **GeoPDF**: PDF yang menyimpan koordinat (ekspor GeoPDF dari QGIS, GDAL, ArcGIS, Avenza, dsb.). Koordinat dibaca dari

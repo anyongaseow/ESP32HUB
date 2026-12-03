@@ -274,7 +274,16 @@ final class MapView extends View {
 
     /** Pas-kan seluruh peta (dan titik GPS) ke layar. */
     void fitAll() {
-        double[] b = bounds(true);
+        fit(bounds(true));
+    }
+
+    /** Pas-kan satu lapisan ke layar (tombol Lihat di peta). */
+    void fitLayer(GeoFile.Layer l) {
+        if (l == null || l.isEmpty()) return;
+        fit(new double[]{l.minLon, l.minLat, l.maxLon, l.maxLat});
+    }
+
+    private void fit(double[] b) {
         if (b == null || getWidth() == 0) return;
         double x0 = mx(b[0]) - ox, x1 = mx(b[2]) - ox, y0 = my(b[1]) - oy, y1 = my(b[3]) - oy;
         cx = (x0 + x1) / 2;
@@ -362,7 +371,7 @@ final class MapView extends View {
         int w = getWidth(), h = getHeight();
         if (scale <= 0) {
             empty(c, layers.isEmpty() && !hasGps && !hasPhone
-                    ? "Belum ada peta.\nKetuk Impor untuk memilih GeoJSON, KML, atau GeoPDF."
+                    ? "Belum ada peta.\nBuka Lapisan di bawah, lalu Impor peta."
                     : "");
             return;
         }

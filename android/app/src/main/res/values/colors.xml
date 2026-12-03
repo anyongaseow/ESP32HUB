@@ -12,4 +12,10 @@
     <color name="warn">#B45309</color>
     <color name="press">#1F2563EB</color>
     <color name="icon_bg">#2563EB</color>
+    <!-- state tombol utama: hover lebih gelap, ditekan lebih gelap lagi -->
+    <color name="accentHover">#1D4ED8</color>
+    <color name="accentPressed">#1E40AF</color>
+    <color name="accentTint">#142563EB</color>
+    <color name="disabledBg">#ECEDF0</color>
+    <color name="disabledText">#9AA0AA</color>
 </resources>

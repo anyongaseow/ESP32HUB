@@ -39,7 +39,17 @@ nav button {
   border: 1px solid var(--line); background: var(--card); color: var(--text);
   font: 600 14px Roboto, system-ui, sans-serif;
 }
-nav button:active { background: var(--line); }
+nav button { transition: background .15s, color .15s, transform .12s; letter-spacing: -0.01em; }
+nav button:hover { background: var(--accent-t); }
+nav button:active { transform: scale(.95); }
+nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* bagian yang sedang dibaca ditandai di bilah lompat */
+nav button[aria-current="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+/* Kartu muncul pelan dari bawah saat digulir ke layar. Mati bila pengguna mengurangi animasi. */
+.rv { opacity: 0; transform: translateY(14px); transition: opacity .35s ease-out, transform .35s cubic-bezier(.2,.7,.2,1); }
+.rv.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .rv { opacity: 1; transform: none; transition: none; } }
 
 section { padding-top: 26px; }
 h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; font-size: 20px; }
@@ -95,6 +105,9 @@ h2 .n {
 .path .file { color: var(--ok); font-weight: 700; }
 
 /* Peta */
+.tabs{display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.tabs span{flex:1;text-align:center;padding:8px 0;font-size:13px;color:var(--sub)}
+.tabs .on{color:var(--accent);font-weight:700;background:var(--accent-t)}
 .mapart { width: 100%; height: auto; display: block; border-radius: 10px; }
 .dots { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-top: 12px; }
 .dot { display: flex; align-items: center; gap: 8px; font-size: 13px; }
@@ -256,12 +269,14 @@ h2 .n {
   </div>
 
   <div class="card">
-    <div style="display:flex;align-items:center;gap:10px"><span class="btn p">Impor</span><span class="sub">bisa beberapa file sekaligus</span></div>
+    <div class="tabs" aria-label="Tiga tab di bawah layar Peta"><span class="on">Peta</span><span>Lapisan</span><span>Titik</span></div>
+    <div class="sub" style="margin:8px 0 12px">Tiga tab di bawah layar Peta.</div>
+    <div style="display:flex;align-items:center;gap:10px"><span class="btn p">Impor peta</span><span class="sub">di tab Lapisan. Nyalakan atau sembunyikan, Unduh, Hapus</span></div>
     <div class="formats"><span>GeoJSON</span><span>KML</span><span>KMZ</span><span>GeoPDF</span></div>
   </div>
 
   <div class="card">
-    <div style="display:flex;align-items:center;gap:10px"><span class="btn p">+ Titik</span><span class="sub">lalu Tambah titik, di posisi HP</span></div>
+    <div style="display:flex;align-items:center;gap:10px"><span class="btn p">Tambah titik</span><span class="sub">di tab Peta, di posisi HP</span></div>
     <div class="gps">
       <div style="background:var(--ok-t);color:var(--ok)"><b>&le; 5 m</b>bisa ditambah</div>
       <div style="background:var(--warn-t);color:var(--warn)"><b>&gt; 5 m</b>tunggu GPS</div>
@@ -270,7 +285,8 @@ h2 .n {
   </div>
 
   <div class="card">
-    <div style="display:flex;align-items:center;gap:10px"><span class="btn">Simpan peta</span><span class="sub">peta + titik jadi file baru</span></div>
+    <div style="display:flex;align-items:center;gap:10px"><span class="btn p">Unduh titik</span><span class="sub">di tab Titik, GeoJSON atau CSV</span></div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:8px"><span class="btn">Simpan jadi peta</span><span class="sub">peta + titik jadi file baru</span></div>
     <div class="path" style="margin-top:10px">
       <span>Download</span><i>/</i><span>ESP32Hub</span><i>/</i><span class="file">Peta</span>
     </div>
@@ -320,6 +336,26 @@ h2 .n {
 <script>
 // Tema dikirim aplikasi lewat #dark, supaya ikut pilihan Terang/Gelap di Pengaturan.
 if (location.hash === '#dark') document.documentElement.dataset.theme = 'dark';
+var nav = document.querySelector('nav');
+if ('IntersectionObserver' in window) {
+  var items = document.querySelectorAll('main .card, main .step, main .gesture, main .tip');
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } });
+  }, { rootMargin: '0px 0px -8% 0px' });
+  items.forEach(function (el) { el.classList.add('rv'); io.observe(el); });
+
+  var spy = new IntersectionObserver(function (es) {
+    es.forEach(function (en) {
+      if (!en.isIntersecting) return;
+      nav.querySelectorAll('button').forEach(function (b) {
+        var on = b.getAttribute('data-go') === en.target.id;
+        b.setAttribute('aria-current', on ? 'true' : 'false');
+        if (on) b.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      });
+    });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  document.querySelectorAll('main section').forEach(function (sec) { spy.observe(sec); });
+}
 document.addEventListener('click', function (e) {
   var t = e.target.closest('[data-go]');
   if (!t) return;
