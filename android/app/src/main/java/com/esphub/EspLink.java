@@ -10,6 +10,7 @@ import android.net.RouteInfo;
 import android.net.wifi.WifiNetworkSpecifier;
 import android.os.Build;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Satu koneksi WiFi ke satu ESP32 (hotspot). Semua HTTP lewat jaringan ini saja,
@@ -116,16 +118,26 @@ final class EspLink implements AutoCloseable {
         return h;
     }
 
-    /** GET teks, dicoba beberapa kali karena IP dari ESP kadang belum siap tepat setelah tersambung. */
     String getText(String path) throws IOException {
+        return getText(path, true);
+    }
+
+    /**
+     * GET teks, dicoba beberapa kali karena IP dari ESP kadang belum siap tepat setelah tersambung.
+     * followRedirects = false: jawaban 3xx dilempar sebagai HttpError.
+     */
+    String getText(String path, boolean followRedirects) throws IOException {
         IOException last = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             try {
                 HttpURLConnection h = http(path);
+                // Header ini dipasang sendiri, jadi Android tidak mendekompres otomatis: readText yang mengurus.
+                h.setRequestProperty("Accept-Encoding", "gzip");
+                h.setInstanceFollowRedirects(followRedirects);
                 try {
                     int code = h.getResponseCode();
                     if (code != 200) throw new HttpError(code);
-                    return readAll(h.getInputStream());
+                    return readText(h.getInputStream());
                 } finally {
                     h.disconnect();
                 }
@@ -194,6 +206,21 @@ final class EspLink implements AutoCloseable {
             for (int r; (r = s.read(buf)) > 0; ) bo.write(buf, 0, r);
             return bo.toString("UTF-8");
         }
+    }
+
+    /** Gzip dikenali dari isinya, bukan header: ada firmware yang mengirim gzip tanpa Content-Encoding. */
+    static String readText(InputStream in) throws IOException {
+        byte[] raw;
+        try (InputStream s = in) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            for (int r; (r = s.read(buf)) > 0; ) bo.write(buf, 0, r);
+            raw = bo.toByteArray();
+        }
+        if (raw.length >= 2 && (raw[0] & 0xFF) == 0x1F && (raw[1] & 0xFF) == 0x8B) {
+            return readAll(new GZIPInputStream(new ByteArrayInputStream(raw)));
+        }
+        return new String(raw, StandardCharsets.UTF_8);
     }
 
     /** ESP menjawab, tapi dengan kode error: tidak perlu dicoba ulang. */

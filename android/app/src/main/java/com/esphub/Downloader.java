@@ -370,10 +370,13 @@ final class Downloader {
         j.pageDate = null;
         changed(key);
         try {
-            j.files = parseList(link.getText("/list"));  // firmware EspHub
+            j.files = parseList(link.getText("/list", false));  // firmware EspHub
         } catch (EspLink.HttpError e) {
-            if (e.code != 404 && e.code != 405) throw e;
-            // Firmware lain: cari link unduhan dari halaman utama
+            // 404/405 atau redirect: firmware lain, cari link unduhan dari halaman utama
+            if (e.code != 404 && e.code != 405 && (e.code < 300 || e.code >= 400)) throw e;
+            j.files = listFromPage(j);
+        } catch (InvalidListException e) {
+            // /list dijawab, tapi isinya bukan JSON daftar file (mis. halaman HTML)
             j.files = listFromPage(j);
         }
     }
@@ -593,8 +596,12 @@ final class Downloader {
             Collections.sort(out, (x, y) -> Store.naturalCompare(x.path, y.path));
             return Collections.unmodifiableList(out);
         } catch (JSONException e) {
-            throw new IOException("Daftar file dari ESP tidak valid (firmware bukan EspHub?)");
+            throw new InvalidListException();
         }
+    }
+
+    static final class InvalidListException extends IOException {
+        InvalidListException() { super("Daftar file dari ESP tidak valid (firmware bukan EspHub?)"); }
     }
 
     private static final Pattern HREF = Pattern.compile(
