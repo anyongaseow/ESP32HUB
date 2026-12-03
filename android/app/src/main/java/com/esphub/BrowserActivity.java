@@ -22,11 +22,6 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 
 /**
@@ -75,7 +70,7 @@ public class BrowserActivity extends Activity {
 
         LinearLayout header = Ui.row(this);
         header.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
-        header.addView(iconButton(R.drawable.ic_back, "Tutup", v -> finish()));
+        header.addView(Ui.iconButton(this, R.drawable.ic_back, "Tutup", v -> finish()));
         LinearLayout names = Ui.col(this);
         title = Ui.oneLine(Ui.text(this, espId, 16, R.color.text, true), TextUtils.TruncateAt.END);
         names.addView(title);
@@ -146,17 +141,6 @@ public class BrowserActivity extends Activity {
         super.onDestroy();
     }
 
-    private ImageView iconButton(int res, String desc, View.OnClickListener l) {
-        ImageView v = new ImageView(this);
-        int p = Ui.dp(this, 12);
-        v.setPadding(p, p, p, p);
-        v.setImageResource(res);
-        v.setContentDescription(desc);
-        v.setBackground(getDrawable(android.R.drawable.list_selector_background));
-        v.setOnClickListener(l);
-        v.setLayoutParams(Ui.lp(Ui.dp(this, 48), Ui.dp(this, 48)));
-        return v;
-    }
 
     /** Tombol Download di halaman ESP: simpan ke Download/ESP32Hub/&lt;ID&gt;/ dengan tanggal di nama file. */
     private void download(String url, String disposition, String mime) {
@@ -164,39 +148,20 @@ public class BrowserActivity extends Activity {
             toast("Jenis unduhan ini tidak didukung. Gunakan layar Download aplikasi.");
             return;
         }
-        String name = URLUtil.guessFileName(url, disposition, mime);
+        String name = Downloader.dispositionName(disposition);
+        if (name == null) name = URLUtil.guessFileName(url, disposition, mime);
         if (name.endsWith(".bin") && (mime == null || mime.contains("csv") || url.contains("download"))) {
             name = name.substring(0, name.length() - 4) + ".csv";
         }
-        String base = name;
-        Downloader.Job job = dl.job(dl.connectedKey());
-        String fallback = job.pageDate != null ? job.pageDate : CsvSaver.today();
-        toast("Mengunduh " + base + "…");
-        new Thread(() -> {
-            String msg;
-            try {
-                HttpURLConnection h = (HttpURLConnection) net.openConnection(new URL(url));
-                h.setConnectTimeout(8000);
-                h.setReadTimeout(20000);
-                try {
-                    if (h.getResponseCode() != 200) throw new IOException("ESP menjawab " + h.getResponseCode());
-                    try (InputStream in = h.getInputStream()) {
-                        CsvSaver.Result r = CsvSaver.save(this, espId, base, mime, in, h.getContentLengthLong(),
-                                fallback, null, null);
-                        msg = "Tersimpan di Download/ESP32Hub/" + Downloader.safeName(espId) + "/" + r.name;
-                    }
-                } finally {
-                    h.disconnect();
-                }
-            } catch (IOException e) {
-                msg = "Gagal mengunduh: " + e.getMessage();
-            }
-            String fm = msg;
-            runOnUiThread(() -> toast(fm));
-        }).start();
+        String folder = "Download/ESP32Hub/" + Downloader.safeName(espId) + "/";
+        boolean queued = dl.downloadUrl(dl.connectedKey(), url, name, mime, f -> toast(f.st == Downloader.F_OK
+                ? "Tersimpan di " + folder + f.savedName
+                : "Gagal mengunduh " + Downloader.shortName(f.path) + ": " + f.error));
+        toast(queued ? "Mengunduh " + name + "…" : name + " masih diunduh");
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+        // getApplicationContext: hasil unduhan bisa datang setelah layar browser ditutup
+        Toast.makeText(getApplicationContext(), s, Toast.LENGTH_LONG).show();
     }
 }

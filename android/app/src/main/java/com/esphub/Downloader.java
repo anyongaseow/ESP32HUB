@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -52,6 +53,7 @@ final class Downloader {
             DONE = 6, ERROR = 7, CANCELLED = 8;
     static final int F_WAIT = 0, F_QUEUED = 1, F_RUN = 2, F_OK = 3, F_ERR = 4;
 
+    private static final String TAG = "EspHub";
     static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/ESP32Hub/";
     private static final long IDLE_DISCONNECT_MS = 5 * 60_000;
 
@@ -62,7 +64,13 @@ final class Downloader {
         volatile int st = F_WAIT;
         volatile Uri saved;        // lokasi file di HP setelah berhasil diunduh
         volatile String savedName; // nama file di HP (dengan tanggal)
+        volatile String error;     // alasan gagal terakhir, untuk ditampilkan ke pengguna
+        String mime;               // dari halaman web ESP; null berarti text/csv
         FileState(String path, String url, long size) { this.path = path; this.url = url; this.size = size; }
+    }
+
+    interface FileDone {
+        void on(FileState f);
     }
 
     static final class Job {
@@ -87,8 +95,12 @@ final class Downloader {
         final int type;
         final long key;
         final FileState file;
+        long delayMs;
+        FileDone done;
         Task(int type, long key, FileState file) { this.type = type; this.key = key; this.file = file; }
     }
+
+    private static final long[] RETRY_PAUSE_MS = {1500, 3000};
 
     private static Downloader instance;
 
@@ -160,11 +172,42 @@ final class Downloader {
     }
 
     synchronized void downloadFile(long key, FileState f) {
-        if (f.st == F_QUEUED || f.st == F_RUN) return;
+        downloadFile(key, f, 0, null);
+    }
+
+    private synchronized boolean downloadFile(long key, FileState f, long delayMs, FileDone done) {
+        if (f.st == F_QUEUED || f.st == F_RUN) return false;
         f.st = F_QUEUED;
         f.done = 0;
-        queue.add(new Task(T_FILE, key, f));
+        f.error = null;
+        Task t = new Task(T_FILE, key, f);
+        t.delayMs = delayMs;
+        t.done = done;
+        queue.add(t);
         changed(key);
+        return true;
+    }
+
+    /**
+     * Unduhan dari tombol di halaman web ESP. Masuk antrean yang sama dengan layar Download,
+     * jadi tidak berebut koneksi dengan request lain ke ESP, dan tampil di daftar file.
+     * WebView sudah memutus request-nya sendiri ke alamat ini, jadi request pertama ditunda
+     * sebentar supaya ESP (satu koneksi pada satu waktu) sempat menutupnya.
+     * Mengembalikan false bila file yang sama masih diunduh.
+     */
+    synchronized boolean downloadUrl(long key, String url, String name, String mime, FileDone done) {
+        String path = toPath(url);
+        Job j = job(key);
+        FileState f = null;
+        for (FileState x : j.files) if (x.url.equals(path)) { f = x; break; }
+        if (f == null) {
+            f = new FileState("/" + name, path, -1);
+            List<FileState> files = new ArrayList<>(j.files);
+            files.add(f);
+            j.files = Collections.unmodifiableList(files);
+        }
+        f.mime = mime;
+        return downloadFile(key, f, 800, done);
     }
 
     synchronized void downloadAllFiles(long key) {
@@ -216,7 +259,14 @@ final class Downloader {
             }
             working = true;
             postBusy();
-            run(t);
+            try {
+                run(t);
+            } finally {
+                if (t.done != null) {
+                    FileDone cb = t.done;
+                    main.post(() -> cb.on(t.file));
+                }
+            }
             working = false;
             postBusy();
         }
@@ -240,6 +290,7 @@ final class Downloader {
                     j.msg = "Mengunduh " + shortName(t.file.path) + "…";
                     t.file.st = F_RUN;
                     changed(esp.key);
+                    pause(t.delayMs);
                     downloadWithRetry(esp, t.file, j);
                     j.st = READY;
                     j.msg = readyMsg(j);
@@ -274,6 +325,7 @@ final class Downloader {
             for (FileState f : j.files) {
                 if (f.st == F_RUN || f.st == F_QUEUED) f.st = cancelled ? F_WAIT : F_ERR;
             }
+            if (t.file != null && t.file.error == null) t.file.error = j.msg;
             changed(esp.key);
             closeLink(null);
             return;
@@ -318,10 +370,13 @@ final class Downloader {
         j.pageDate = null;
         changed(key);
         try {
-            j.files = parseList(link.getText("/list"));  // firmware EspHub
+            j.files = parseList(link.getText("/list", false));  // firmware EspHub
         } catch (EspLink.HttpError e) {
-            if (e.code != 404 && e.code != 405) throw e;
-            // Firmware lain: cari link unduhan dari halaman utama
+            // 404/405 atau redirect: firmware lain, cari link unduhan dari halaman utama
+            if (e.code != 404 && e.code != 405 && (e.code < 300 || e.code >= 400)) throw e;
+            j.files = listFromPage(j);
+        } catch (InvalidListException e) {
+            // /list dijawab, tapi isinya bukan JSON daftar file (mis. halaman HTML)
             j.files = listFromPage(j);
         }
     }
@@ -465,39 +520,67 @@ final class Downloader {
     private boolean downloadWithRetry(Store.Esp esp, FileState f, Job j) throws IOException {
         // tanggal cadangan bila di dalam file tidak ada tanggal: dari web ESP, lalu hari ini
         String fallback = j.pageDate != null ? j.pageDate : CsvSaver.today();
-        for (int attempt = 0; attempt < 2; attempt++) {
+        IOException last = null;
+        for (int attempt = 0; attempt <= RETRY_PAUSE_MS.length; attempt++) {
+            if (attempt > 0) {
+                j.msg = "ESP belum menjawab, mencoba lagi (" + (attempt + 1) + "/" + (RETRY_PAUSE_MS.length + 1) + ")…";
+                changed(esp.key);
+                pause(RETRY_PAUSE_MS[attempt - 1]);
+            }
             try {
                 downloadFile(esp, f, fallback);
                 f.st = F_OK;
+                f.error = null;
                 return true;
             } catch (IOException e) {
                 if (cancel.get()) throw e;
+                Log.w(TAG, "unduh " + f.url + " gagal, percobaan " + (attempt + 1), e);
+                last = e;
             }
         }
         f.st = F_ERR;
+        f.error = last.getMessage()
+                + ". ESP mungkin sedang sibuk mengukur; coba lagi beberapa detik lagi, atau unduh dari layar Download.";
         return false;
     }
 
     private void downloadFile(Store.Esp esp, FileState f, String fallbackDate) throws IOException {
         f.done = 0;
+        String stage = "menyambung ke ESP";
         HttpURLConnection h = link.http(f.url);
         try {
-            if (h.getResponseCode() != 200) throw new IOException("ESP menjawab " + h.getResponseCode());
+            int code = h.getResponseCode();
+            if (code != 200) throw new IOException("ESP menjawab " + code);
             long len = h.getContentLengthLong();
             if (len >= 0) f.size = len;
+            stage = "menerima isi file";
             long[] lastPost = {0};
             try (InputStream in = h.getInputStream()) {
-                CsvSaver.Result r = CsvSaver.save(ctx, esp.id, fileName(f.path), "text/csv", in, len, fallbackDate,
-                        cancel, done -> {
+                CsvSaver.Result r = CsvSaver.save(ctx, esp.id, fileName(f.path), f.mime != null ? f.mime : "text/csv",
+                        in, len, fallbackDate, cancel, done -> {
                             f.done = done;
                             long now = SystemClock.uptimeMillis();
                             if (now - lastPost[0] > 200) { lastPost[0] = now; changed(esp.key); }
                         });
                 f.saved = r.uri;
                 f.savedName = r.name;
+                if (len < 0) f.size = f.done;
             }
+        } catch (IOException e) {
+            if (cancel.get() || e.getMessage() != null && e.getMessage().startsWith("ESP menjawab")) throw e;
+            throw new IOException("Gagal saat " + stage + " (" + e.getMessage() + ")", e);
         } finally {
             h.disconnect();
+        }
+    }
+
+    /** Jeda di thread worker; berhenti lebih awal bila dibatalkan. */
+    private void pause(long ms) throws IOException {
+        long end = SystemClock.uptimeMillis() + ms;
+        while (SystemClock.uptimeMillis() < end) {
+            if (cancel.get()) throw new IOException("Dibatalkan");
+            try { Thread.sleep(Math.min(100, end - SystemClock.uptimeMillis() + 1)); }
+            catch (InterruptedException e) { throw new IOException("Dibatalkan"); }
         }
     }
 
@@ -513,8 +596,12 @@ final class Downloader {
             Collections.sort(out, (x, y) -> Store.naturalCompare(x.path, y.path));
             return Collections.unmodifiableList(out);
         } catch (JSONException e) {
-            throw new IOException("Daftar file dari ESP tidak valid (firmware bukan EspHub?)");
+            throw new InvalidListException();
         }
+    }
+
+    static final class InvalidListException extends IOException {
+        InvalidListException() { super("Daftar file dari ESP tidak valid (firmware bukan EspHub?)"); }
     }
 
     private static final Pattern HREF = Pattern.compile(

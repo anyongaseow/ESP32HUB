@@ -96,6 +96,14 @@ final class Store {
         save();
     }
 
+    /** Kembalikan ESP yang baru dihapus (Urungkan), dengan kunci yang sama. */
+    synchronized void restore(Esp e) {
+        for (Esp o : list) if (o.key == e.key) return;
+        list.add(e.copy());
+        sort();
+        save();
+    }
+
     synchronized void remove(long key) {
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).key == key) { list.remove(i); break; }

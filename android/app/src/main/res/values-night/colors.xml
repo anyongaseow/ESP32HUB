@@ -10,4 +10,10 @@
     <color name="ok">#4ADE80</color>
     <color name="err">#F87171</color>
     <color name="warn">#FBBF24</color>
+    <color name="press">#2960A5FA</color>
+    <color name="accentHover">#93C5FD</color>
+    <color name="accentPressed">#BFDBFE</color>
+    <color name="accentTint">#1F60A5FA</color>
+    <color name="disabledBg">#25292E</color>
+    <color name="disabledText">#5C636D</color>
 </resources>
