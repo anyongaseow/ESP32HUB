@@ -69,6 +69,8 @@ Alamat yang mengandung kata seperti `delete`, `restart`, `set`, `save`, `config`
     Titik tetap tersimpan walau aplikasi ditutup.
   - **Tab Titik**: daftar titik (nama, koordinat, akurasi, waktu). Ketuk untuk melihatnya di peta, ikon pensil untuk ganti nama/hapus.
     **Unduh titik** menyimpan semua titik sebagai **GeoJSON** atau **CSV** (`nama,lat,lon,akurasi_m,waktu`) di `Download/ESP32Hub/Peta/`.
+    Setelah selesai muncul pop-up **Unduhan selesai** (Buka file / Bagikan) dan notifikasi di bilah notifikasi; ketuk notifikasi untuk
+    membuka file. Android 13 ke atas meminta izin notifikasi sekali, saat unduhan pertama.
   - **Simpan jadi peta** (tab Titik): peta yang tampil + titik disimpan sebagai **file peta baru**:
     - ada peta PDF yang tampil → **GeoPDF** baru (titik dan peta vektor digambar di atas peta PDF, koordinat ikut tersimpan);
     - tanpa PDF → **GeoJSON** baru berisi semua bentuk dari peta yang tampil + titik (warna ikut tersimpan).

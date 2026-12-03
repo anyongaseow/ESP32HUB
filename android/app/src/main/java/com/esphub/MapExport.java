@@ -285,6 +285,17 @@ final class MapExport {
 
     /** Salin ke Download/ESP32Hub/Peta/. Mengembalikan nama file yang dipakai. */
     static String saveToDownloads(Context ctx, String name, String mime, byte[] data) throws IOException {
+        return save(ctx, name, mime, data).name;
+    }
+
+    /** File yang sudah tersimpan di Download: alamatnya (untuk dibuka/dibagikan) dan nama akhirnya. */
+    static final class Saved {
+        final Uri uri;
+        final String name, mime;
+        Saved(Uri uri, String name, String mime) { this.uri = uri; this.name = name; this.mime = mime; }
+    }
+
+    static Saved save(Context ctx, String name, String mime, byte[] data) throws IOException {
         ContentResolver cr = ctx.getContentResolver();
         String dir = Downloader.FOLDER + "Peta/";
         ContentValues v = new ContentValues();
@@ -305,9 +316,9 @@ final class MapExport {
             Uri done = uri;
             uri = null;
             try (android.database.Cursor q = cr.query(done, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
-                if (q != null && q.moveToFirst() && q.getString(0) != null) return q.getString(0);  // Android bisa menambah " (1)"
+                if (q != null && q.moveToFirst() && q.getString(0) != null) return new Saved(done, q.getString(0), mime);  // Android bisa menambah " (1)"
             }
-            return name;
+            return new Saved(done, name, mime);
         } finally {
             if (uri != null) cr.delete(uri, null, null);
         }

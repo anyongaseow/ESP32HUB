@@ -67,7 +67,7 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
  */
 public class MapActivity extends Activity {
 
-    private static final int PICK = 7, REQ_LOC = 8;
+    private static final int PICK = 7, REQ_LOC = 8, REQ_NOTIF = 9;
     private static final long POLL_MS = 2000, POLL_SLOW_MS = 10000, PHONE_STALE_MS = 15000;
     private static final int TAB_MAP = 0, TAB_LAYERS = 1, TAB_PINS = 2;
     private static final String[] TAB_TITLES = {"Peta", "Daftar peta", "Titik"};
@@ -84,6 +84,7 @@ public class MapActivity extends Activity {
     private int tab = TAB_MAP;
     /** Lapisan PDF yang sedang dimuat dan perlu dipaskan ke layar setelah siap (Lihat di peta). */
     private String fitWhenLoaded;
+    private Runnable afterNotifAsk;
 
     /** Titik hanya boleh ditambah bila akurasi GPS HP sebaik ini (meter) atau lebih baik. */
     static final float MAX_ACCURACY_M = 5f;
@@ -582,7 +583,7 @@ public class MapActivity extends Activity {
             showOnMap(file);
         }));
         TextView down = action("Unduh", R.drawable.ic_download, R.color.accent, null);
-        down.setOnClickListener(v -> downloadLayer(file, down));
+        down.setOnClickListener(v -> withNotifPermission(() -> downloadLayer(file, down)));
         acts.addView(down);
         acts.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         acts.addView(action("Hapus", R.drawable.ic_delete, R.color.err, v -> removeLayer(file)));
@@ -653,18 +654,20 @@ public class MapActivity extends Activity {
         String name = l.name;
         Ui.loading(btn, true);
         io.execute(() -> {
-            String saved = null, err = null;
+            MapExport.Saved saved = null;
+            String err = null;
             try (InputStream in = new FileInputStream(new File(mapsDir(), file))) {
                 byte[] data = GeoFile.readLimited(in);
-                saved = MapExport.saveToDownloads(this, name, mimeOf(name, data), data);
+                saved = MapExport.save(this, name, mimeOf(name, data), data);
             } catch (IOException | RuntimeException e) {
                 err = e.getMessage() != null ? e.getMessage() : e.toString();
             }
-            String fs = saved, fe = err;
+            MapExport.Saved fs = saved;
+            String fe = err;
             main.post(() -> {
                 if (isFinishing()) return;
                 Ui.loading(btn, false);
-                if (fs != null) snack(R.drawable.ic_check, R.color.ok, "Tersimpan di Download/ESP32Hub/Peta/" + fs);
+                if (fs != null) downloaded("Peta " + name + " tersimpan", fs);
                 else snack(R.drawable.ic_error, R.color.err, "Gagal mengunduh " + name + ": " + fe);
             });
         });
@@ -995,12 +998,110 @@ public class MapActivity extends Activity {
     /** Unduh data titik saja: GeoJSON untuk aplikasi peta, CSV untuk Excel / Google Sheets. */
     private void askDownloadPins() {
         if (pins.isEmpty() || busy) return;
-        new AlertDialog.Builder(this)
-                .setTitle("Unduh " + pins.size() + " titik sebagai")
-                .setItems(new String[]{"GeoJSON (QGIS, Google Earth, geojson.io)", "CSV (Excel, Google Sheets)"},
-                        (d, which) -> downloadPins(which == 1))
-                .setNegativeButton("Batal", null)
-                .show();
+        LinearLayout body = Ui.col(this);
+        int p = Ui.dp(this, Ui.S5);
+        body.setPadding(p, p, p, Ui.dp(this, Ui.S4));
+        body.addView(Ui.title(this, "Unduh " + pins.size() + " titik", 20));
+        body.addView(Ui.text(this, "Pilih format file. Disimpan di Download/ESP32Hub/Peta/.", 14, R.color.sub, false),
+                Ui.margins(this, 0, Ui.S1, 0, Ui.S4));
+
+        boolean[] csv = {prefs().getBoolean("ptsCsv", false)};
+        View[] opts = new View[2];
+        Runnable paint = () -> {
+            paintOption(opts[0], !csv[0]);
+            paintOption(opts[1], csv[0]);
+        };
+        opts[0] = option(R.drawable.ic_map, "GeoJSON", ".geojson",
+                "Untuk QGIS, Google Earth, geojson.io. Bisa diimpor lagi ke aplikasi ini.", v -> {
+                    if (!csv[0]) return;
+                    csv[0] = false;
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    paint.run();
+                });
+        opts[1] = option(R.drawable.ic_table, "CSV", ".csv",
+                "Untuk Excel atau Google Sheets. Kolom: nama, lat, lon, akurasi, waktu.", v -> {
+                    if (csv[0]) return;
+                    csv[0] = true;
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    paint.run();
+                });
+        body.addView(opts[0]);
+        body.addView(opts[1], Ui.margins(this, 0, Ui.S2, 0, 0));
+        paint.run();
+
+        LinearLayout btns = Ui.row(this);
+        TextView cancel = Ui.button(this, "Batal", false);
+        TextView go = Ui.button(this, "Unduh", true, R.drawable.ic_download);
+        btns.addView(cancel, Ui.weight(1));
+        btns.addView(Ui.gap(this, Ui.S2));
+        btns.addView(go, Ui.weight(1));
+        body.addView(btns, Ui.margins(this, 0, Ui.S5, 0, 0));
+
+        AlertDialog d = new AlertDialog.Builder(this).setView(body).create();
+        cancel.setOnClickListener(v -> d.dismiss());
+        go.setOnClickListener(v -> {
+            prefs().edit().putBoolean("ptsCsv", csv[0]).apply();
+            d.dismiss();
+            withNotifPermission(() -> downloadPins(csv[0]));
+        });
+        d.show();
+    }
+
+    /** Pilihan format: kartu yang bisa diketuk, yang terpilih bergaris aksen tebal dengan tanda centang. */
+    private View option(int icon, String name, String ext, String desc, View.OnClickListener l) {
+        LinearLayout r = Ui.row(this);
+        r.setPadding(Ui.dp(this, Ui.S4), Ui.dp(this, Ui.S3), Ui.dp(this, Ui.S3), Ui.dp(this, Ui.S3));
+        r.setMinimumHeight(Ui.dp(this, 64));
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(icon);
+        r.addView(ic, Ui.lp(Ui.dp(this, 24), Ui.dp(this, 24)));
+        r.addView(Ui.gap(this, Ui.S3));
+        LinearLayout t = Ui.col(this);
+        LinearLayout head = Ui.row(this);
+        TextView n = Ui.text(this, name, 16, R.color.text, true);
+        n.setLetterSpacing(-0.01f);
+        head.addView(n);
+        TextView e = Ui.text(this, ext, 12, R.color.sub, false);
+        head.addView(e, Ui.margins(this, Ui.S2, 0, 0, 0));
+        ((LinearLayout.LayoutParams) e.getLayoutParams()).width = WRAP_CONTENT;
+        t.addView(head);
+        t.addView(Ui.text(this, desc, 13, R.color.sub, false), Ui.margins(this, 0, 2, 0, 0));
+        r.addView(t, Ui.weight(1));
+        r.addView(Ui.gap(this, Ui.S2));
+        ImageView mark = new ImageView(this);
+        int mp = Ui.dp(this, 3);
+        mark.setPadding(mp, mp, mp, mp);
+        r.addView(mark, Ui.lp(Ui.dp(this, 22), Ui.dp(this, 22)));
+        r.setTag(new Object[]{ic, mark, name});
+        r.setOnClickListener(l);
+        r.setFocusable(true);
+        Ui.pressFeel(r, 0.98f);
+        return r;
+    }
+
+    private void paintOption(View opt, boolean on) {
+        Object[] parts = (Object[]) opt.getTag();
+        ImageView ic = (ImageView) parts[0], mark = (ImageView) parts[1];
+        int accent = Ui.color(this, R.color.accent);
+        GradientDrawable bg = Ui.round(this, on ? R.color.accentTint : R.color.card, 12);
+        bg.setStroke(Ui.dp(this, on ? 2 : 1), on ? accent : Ui.color(this, R.color.line));
+        opt.setBackground(new RippleDrawable(ColorStateList.valueOf(Ui.color(this, R.color.press)), bg, null));
+        opt.setSelected(on);
+        ic.setImageTintList(ColorStateList.valueOf(on ? accent : Ui.color(this, R.color.sub)));
+        // radio: lingkaran kosong, atau lingkaran aksen penuh dengan centang
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        if (on) {
+            dot.setColor(accent);
+            mark.setImageResource(R.drawable.ic_check);
+            mark.setImageTintList(ColorStateList.valueOf(Ui.color(this, R.color.onAccent)));
+        } else {
+            dot.setStroke(Ui.dp(this, 2), Ui.color(this, R.color.line));
+            mark.setImageDrawable(null);
+        }
+        mark.setBackground(dot);
+        if (on) Ui.pop(mark);
+        opt.setContentDescription(parts[2] + (on ? ", dipilih" : ", tidak dipilih"));
     }
 
     private void downloadPins(boolean csv) {
@@ -1009,7 +1110,8 @@ public class MapActivity extends Activity {
         String base = "Titik " + new SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(new Date());
         Ui.loading(pinDlBtn, true);
         io.execute(() -> {
-            String saved = null, err = null;
+            MapExport.Saved saved = null;
+            String err = null;
             try {
                 if (csv) {
                     StringBuilder s = new StringBuilder("nama,lat,lon,akurasi_m,waktu\n");
@@ -1018,24 +1120,135 @@ public class MapActivity extends Activity {
                                 .append(String.format(Locale.US, ",%.7f,%.7f,%.1f,", p.lat, p.lon, p.acc))
                                 .append(MapExport.iso(p.time)).append('\n');
                     }
-                    saved = MapExport.saveToDownloads(this, base + ".csv", "text/csv",
+                    saved = MapExport.save(this, base + ".csv", "text/csv",
                             s.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 } else {
                     MapExport.Result r = MapExport.geoJson(new ArrayList<>(), snapshot);
-                    saved = MapExport.saveToDownloads(this, base + ".geojson", r.mime, r.data);
+                    saved = MapExport.save(this, base + ".geojson", r.mime, r.data);
                 }
             } catch (IOException | RuntimeException e) {
                 err = e.getMessage() != null ? e.getMessage() : e.toString();
             }
-            String fs = saved, fe = err;
+            MapExport.Saved fs = saved;
+            String fe = err;
             main.post(() -> {
                 busy = false;
                 if (isFinishing()) return;
                 Ui.loading(pinDlBtn, false);
-                if (fs != null) snack(R.drawable.ic_check, R.color.ok, snapshot.size() + " titik tersimpan di Download/ESP32Hub/Peta/" + fs);
-                else snack(R.drawable.ic_error, R.color.err, "Gagal mengunduh titik: " + fe);
+                if (fs != null) downloaded(snapshot.size() + " titik tersimpan sebagai " + (csv ? "CSV" : "GeoJSON"), fs);
+                else {
+                    Ui.haptic(pinDlBtn, false);
+                    snack(R.drawable.ic_error, R.color.err, "Gagal mengunduh titik: " + fe);
+                }
             });
         });
+    }
+
+    /** Unduhan selesai: notifikasi di bilah notifikasi + pop-up dengan tombol Buka file dan Bagikan. */
+    private void downloaded(String what, MapExport.Saved f) {
+        Notify.downloaded(this, what, f);
+        LinearLayout body = Ui.col(this);
+        int p = Ui.dp(this, Ui.S5);
+        body.setPadding(p, p, p, Ui.dp(this, Ui.S4));
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        ImageView ok = new ImageView(this);
+        ok.setImageResource(R.drawable.ic_check);
+        ok.setImageTintList(ColorStateList.valueOf(Ui.color(this, R.color.ok)));
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(Ui.alpha(Ui.color(this, R.color.ok), 0x24));
+        ok.setBackground(circle);
+        int ip = Ui.dp(this, 12);
+        ok.setPadding(ip, ip, ip, ip);
+        body.addView(ok, Ui.lp(Ui.dp(this, 56), Ui.dp(this, 56)));
+
+        TextView title = Ui.title(this, "Unduhan selesai", 20);
+        title.setGravity(Gravity.CENTER);
+        body.addView(title, Ui.margins(this, 0, Ui.S3, 0, 0));
+        TextView sub = Ui.text(this, what + ".", 14, R.color.sub, false);
+        sub.setGravity(Gravity.CENTER);
+        body.addView(sub, Ui.margins(this, 0, Ui.S1, 0, 0));
+
+        TextView path = Ui.text(this, "Download/ESP32Hub/Peta/" + f.name, 13, R.color.text, false);
+        path.setBackground(Ui.round(this, R.color.bg, 10));
+        path.setPadding(Ui.dp(this, Ui.S3), Ui.dp(this, Ui.S2), Ui.dp(this, Ui.S3), Ui.dp(this, Ui.S2));
+        path.setTextIsSelectable(true);
+        Ui.setIcon(path, R.drawable.ic_download);
+        path.setCompoundDrawableTintList(ColorStateList.valueOf(Ui.color(this, R.color.sub)));
+        body.addView(path, Ui.margins(this, 0, Ui.S4, 0, 0));
+
+        TextView open = Ui.button(this, "Buka file", true, R.drawable.ic_open);
+        body.addView(open, Ui.margins(this, 0, Ui.S5, 0, 0));
+        LinearLayout row = Ui.row(this);
+        TextView share = Ui.button(this, "Bagikan", false, R.drawable.ic_share);
+        TextView close = Ui.button(this, "Tutup", false);
+        row.addView(share, Ui.weight(1));
+        row.addView(Ui.gap(this, Ui.S2));
+        row.addView(close, Ui.weight(1));
+        body.addView(row, Ui.margins(this, 0, Ui.S2, 0, 0));
+
+        AlertDialog d = new AlertDialog.Builder(this).setView(body).create();
+        open.setOnClickListener(v -> { d.dismiss(); openFile(f); });
+        share.setOnClickListener(v -> { d.dismiss(); shareFile(f); });
+        close.setOnClickListener(v -> d.dismiss());
+        d.show();
+        Ui.haptic(ok, true);
+        if (Ui.motion()) {
+            ok.setScaleX(0.4f);
+            ok.setScaleY(0.4f);
+            ok.animate().scaleX(1f).scaleY(1f).setDuration(320)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(2.5f)).start();
+        }
+    }
+
+    private void openFile(MapExport.Saved f) {
+        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(f.uri, f.mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        boolean csv = "text/csv".equals(f.mime);
+        if (csv) {
+            try {
+                startActivity(new Intent(view).setPackage(MainActivity.SHEETS));  // sama seperti CSV dari ESP
+                return;
+            } catch (android.content.ActivityNotFoundException ignored) {
+            }
+        }
+        if (getPackageManager().queryIntentActivities(view, 0).isEmpty()) {
+            // daripada layar kosong "No apps can perform this action" dari Android
+            snack(R.drawable.ic_warn, R.color.warn, csv
+                    ? "Belum ada aplikasi untuk membuka CSV. Pasang Google Sheets, atau pakai Bagikan."
+                    : "Belum ada aplikasi peta untuk membuka file ini. Pakai Bagikan untuk mengirimnya ke aplikasi lain.");
+            return;
+        }
+        try {
+            startActivity(Intent.createChooser(view, "Buka " + f.name + " dengan"));
+        } catch (android.content.ActivityNotFoundException e) {
+            snack(R.drawable.ic_warn, R.color.warn, "Tidak ada aplikasi di HP ini untuk membuka file " + f.name);
+        }
+    }
+
+    private void shareFile(MapExport.Saved f) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType(f.mime)
+                .putExtra(Intent.EXTRA_STREAM, f.uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(Intent.createChooser(send, "Bagikan " + f.name));
+        } catch (android.content.ActivityNotFoundException e) {
+            snack(R.drawable.ic_warn, R.color.warn, "Tidak ada aplikasi untuk berbagi file");
+        }
+    }
+
+    /** Android 13+: minta izin notifikasi sekali, tepat sebelum unduhan pertama. Ditolak pun unduhan tetap jalan. */
+    private void withNotifPermission(Runnable r) {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !prefs().getBoolean("notifAsked", false)) {
+            prefs().edit().putBoolean("notifAsked", true).apply();
+            afterNotifAsk = r;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+            return;
+        }
+        r.run();
     }
 
     private void askSave() {
@@ -1186,6 +1399,12 @@ public class MapActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == REQ_NOTIF) {
+            Runnable r = afterNotifAsk;
+            afterNotifAsk = null;
+            if (r != null) r.run();
+            return;
+        }
         if (code != REQ_LOC) return;
         if (hasLocationPermission() && resumed) startPhone();
         else updatePhoneStatus();

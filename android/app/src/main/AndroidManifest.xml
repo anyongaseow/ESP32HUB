@@ -14,7 +14,17 @@
     <!-- lokasi: pindai WiFi (Android 12 ke bawah) dan lokasi HP di layar Peta (semua versi) -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- notifikasi "unduhan selesai" (Android 13 ke atas meminta izin) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
+
+    <!-- Android 11+: supaya aplikasi tahu apakah ada aplikasi lain yang bisa membuka file hasil unduhan -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
 
     <application
         android:label="ESP32 Hub"
