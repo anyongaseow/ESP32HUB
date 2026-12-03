@@ -51,8 +51,8 @@ Alamat yang mengandung kata seperti `delete`, `restart`, `set`, `save`, `config`
   - **Buka web**: membuka halaman web ESP di dalam aplikasi untuk melihat dashboard dan mengatur alat.
   - **Unduh semua** (bawah layar): unduh dari semua ESP yang tampil, satu per satu.
 - **Peta** (ikon peta di kanan atas, atau tombol **Peta GPS** di kartu ESP yang tersambung). Di bawah layar ada tiga tab:
-  **Peta** (peta + tombol Tambah titik), **Lapisan** (daftar peta yang diimpor), dan **Titik** (daftar titik yang ditambahkan).
-  - **Impor peta** (tab Lapisan): pilih file peta **GeoJSON** (`.geojson`/`.json`), **KML**, **KMZ**, atau **GeoPDF** (`.pdf`). Bisa beberapa file (lapisan) sekaligus.
+  **Peta** (peta + tombol Tambah titik), **Daftar peta** (peta yang diimpor), dan **Titik** (daftar titik yang ditambahkan).
+  - **Impor peta** (tab Daftar peta): pilih file peta **GeoJSON** (`.geojson`/`.json`), **KML**, **KMZ**, atau **GeoPDF** (`.pdf`). Bisa beberapa file sekaligus.
     Peta disalin ke HP, jadi tetap tampil **tanpa internet**. Warna dari file (simplestyle GeoJSON, Style/StyleMap KML) ikut dipakai.
   - Titik biru **Sensor** = lokasi GPS sensor, dibaca tiap 2 detik dari `GET /gps` ESP yang sedang tersambung, dengan jejak gerakannya.
     Tanpa sambungan, posisi terakhir tetap tampil (abu-abu, "Sensor (terakhir)").
@@ -60,7 +60,7 @@ Alamat yang mengandung kata seperti `delete`, `restart`, `set`, `save`, `config`
     jadi bisa dipakai saat tidak ada sensor atau untuk berjalan menuju sensor. Aplikasi meminta izin lokasi saat Peta pertama dibuka.
   - Geser dengan satu jari, cubit untuk zoom, ketuk dua kali untuk memperbesar. Tombol bulat di kanan atas peta:
     **lokasi** (ke sensor bila sedang menerima posisi, kalau tidak ke lokasi HP) dan **tampilkan semua**.
-  - **Tab Lapisan**: tiap peta punya sakelar tampil/sembunyi, **Lihat di peta** (zoom ke peta itu), **Unduh** (salinan file
+  - **Tab Daftar peta**: tiap peta punya sakelar tampil/sembunyi, **Lihat di peta** (zoom ke peta itu), **Unduh** (salinan file
     asli ke `Download/ESP32Hub/Peta/`), dan **Hapus** (bisa diurungkan beberapa detik dari pesan di bawah layar).
   - **Tambah titik di posisi saya** (tab Peta): satu tekan menambah titik di posisi **GPS HP** saat ini, dengan nama otomatis
     (Titik 1, Titik 2, … nomornya terus berlanjut). Titik **hanya bisa ditambah bila akurasi GPS HP ≤ 5 m**; kalau lebih dari
@@ -70,16 +70,16 @@ Alamat yang mengandung kata seperti `delete`, `restart`, `set`, `save`, `config`
   - **Tab Titik**: daftar titik (nama, koordinat, akurasi, waktu). Ketuk untuk melihatnya di peta, ikon pensil untuk ganti nama/hapus.
     **Unduh titik** menyimpan semua titik sebagai **GeoJSON** atau **CSV** (`nama,lat,lon,akurasi_m,waktu`) di `Download/ESP32Hub/Peta/`.
   - **Simpan jadi peta** (tab Titik): peta yang tampil + titik disimpan sebagai **file peta baru**:
-    - ada peta PDF yang tampil → **GeoPDF** baru (titik dan lapisan vektor digambar di atas peta PDF, koordinat ikut tersimpan);
-    - tanpa PDF → **GeoJSON** baru berisi semua bentuk dari lapisan yang tampil + titik (warna ikut tersimpan).
-    Peta baru langsung jadi lapisan di aplikasi (lapisan lama disembunyikan), dan salinannya ada di `Download/ESP32Hub/Peta/`
+    - ada peta PDF yang tampil → **GeoPDF** baru (titik dan peta vektor digambar di atas peta PDF, koordinat ikut tersimpan);
+    - tanpa PDF → **GeoJSON** baru berisi semua bentuk dari peta yang tampil + titik (warna ikut tersimpan).
+    Peta baru langsung masuk Daftar peta di aplikasi (peta lama disembunyikan), dan salinannya ada di `Download/ESP32Hub/Peta/`
     untuk dikirim lewat WA atau dibuka di QGIS / Avenza / Google Earth.
   - **Data titik (GeoJSON)**: centang "Simpan juga titik saja sebagai GeoJSON" (aktif bawaan) saat Simpan jadi peta. Hasilnya
     `Download/ESP32Hub/Peta/<nama peta> - titik.geojson`, berisi titik saja dengan nama, `lat`, `lon`, waktu dibuat, dan `akurasi_m`,
     juga bila peta dasarnya PDF. Bisa dibuka di QGIS, geojson.io, atau diimpor lagi ke aplikasi ini.
   - **GeoPDF**: PDF yang menyimpan koordinat (ekspor GeoPDF dari QGIS, GDAL, ArcGIS, Avenza, dsb.). Koordinat dibaca dari
     format ISO 32000 (`/VP` + `/Measure` `/GEO`) atau OGC/TerraGo `LGIDict` (proyeksi geografis atau UTM). Halaman digambar
-    sebagai gambar (maks. 4096 px) di bawah lapisan lain dan titik GPS. PDF tanpa koordinat (scan biasa) belum bisa dipakai.
+    sebagai gambar (maks. 4096 px) di bawah peta lain dan titik GPS. PDF tanpa koordinat (scan biasa) belum bisa dipakai.
   - Belum didukung: gambar foto udara di KML (GroundOverlay), PDF tanpa koordinat, dan peta online. Contoh file ada di `contoh-peta/`.
 - File tersimpan di `Download/ESP32Hub/<ID ESP>/` dengan tanggal di nama file, misalnya `data_2026-10-01_2026-10-31.csv`.
   Tanggal diambil dari isi file (pertama dan terakhir); bila tidak ada, dari halaman web ESP, lalu dari tanggal HP.

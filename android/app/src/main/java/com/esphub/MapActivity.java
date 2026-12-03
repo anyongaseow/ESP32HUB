@@ -70,7 +70,7 @@ public class MapActivity extends Activity {
     private static final int PICK = 7, REQ_LOC = 8;
     private static final long POLL_MS = 2000, POLL_SLOW_MS = 10000, PHONE_STALE_MS = 15000;
     private static final int TAB_MAP = 0, TAB_LAYERS = 1, TAB_PINS = 2;
-    private static final String[] TAB_TITLES = {"Peta", "Lapisan peta", "Titik"};
+    private static final String[] TAB_TITLES = {"Peta", "Daftar peta", "Titik"};
 
     private Downloader dl;
     private MapView map;
@@ -293,7 +293,7 @@ public class MapActivity extends Activity {
         nav.setBackgroundColor(Ui.color(this, R.color.card));
         nav.setPadding(0, Ui.dp(this, Ui.S2), 0, Ui.dp(this, Ui.S2));
         int[] icons = {R.drawable.ic_map, R.drawable.ic_layers, R.drawable.ic_pin};
-        String[] names = {"Peta", "Lapisan", "Titik"};
+        String[] names = {"Peta", "Daftar peta", "Titik"};
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             LinearLayout item = Ui.col(this);
@@ -520,7 +520,7 @@ public class MapActivity extends Activity {
         if (tab == TAB_LAYERS) { sub.setText(layers.size() + " peta, " + shown + " tampil"); return; }
         List<GeoFile.Layer> v = visibleLayers();
         if (layers.size() == 1 && v.size() == 1) { sub.setText(v.get(0).name + " · " + v.get(0).summary()); return; }
-        sub.setText(shown == layers.size() ? layers.size() + " lapisan" : shown + " dari " + layers.size() + " lapisan tampil");
+        sub.setText(shown == layers.size() ? layers.size() + " peta" : shown + " dari " + layers.size() + " peta tampil");
     }
 
     /** Daftar di tab Lapisan: yang paling atas di peta tampil paling atas. */
@@ -1049,7 +1049,7 @@ public class MapActivity extends Activity {
         in.selectAll();
         LinearLayout body = Ui.dialogBody(this);
         body.addView(Ui.label(this, (visible.isEmpty() ? "Isi: " + pins.size() + " titik saja (tidak ada peta yang tampil)."
-                : "Isi: " + visible.size() + " lapisan yang tampil + " + pins.size() + " titik.")
+                : "Isi: " + visible.size() + " peta yang tampil + " + pins.size() + " titik.")
                 + "\nFormat: " + (hasPdf ? "GeoPDF (.pdf), titik digambar di atas peta PDF." : "GeoJSON (.geojson).")
                 + "\nDisimpan di aplikasi dan di Download/ESP32Hub/Peta/."));
         body.addView(in);
@@ -1122,14 +1122,14 @@ public class MapActivity extends Activity {
                 applyLayers();
                 releaseHiddenImages();
                 StringBuilder msg = new StringBuilder();
-                msg.append("Peta baru \"").append(l.name).append("\" sudah ditambahkan sebagai lapisan.");
+                msg.append("Peta baru \"").append(l.name).append("\" sudah ditambahkan ke Daftar peta.");
                 if (fs != null) msg.append("\n\nSalinan: Download/ESP32Hub/Peta/").append(fs);
                 if (fp != null) msg.append("\n\nData titik (GeoJSON): Download/ESP32Hub/Peta/").append(fp);
                 if (fe != null) msg.append("\n\n").append(fe);
-                if (!visible.isEmpty()) msg.append("\n\nLapisan lama disembunyikan (bisa ditampilkan lagi di tab Lapisan).");
+                if (!visible.isEmpty()) msg.append("\n\nPeta lama disembunyikan (bisa ditampilkan lagi di Daftar peta).");
                 if (fo > 0) msg.append("\n\n").append(fo).append(" titik di luar area peta PDF tidak ikut tergambar.");
                 new AlertDialog.Builder(this).setTitle("Peta tersimpan").setMessage(msg)
-                        .setPositiveButton("Lihat di Lapisan", (d, w) -> showTab(TAB_LAYERS, true))
+                        .setPositiveButton("Lihat Daftar peta", (d, w) -> showTab(TAB_LAYERS, true))
                         .setNegativeButton("OK", null).show();
             });
         });

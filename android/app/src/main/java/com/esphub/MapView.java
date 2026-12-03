@@ -371,7 +371,7 @@ final class MapView extends View {
         int w = getWidth(), h = getHeight();
         if (scale <= 0) {
             empty(c, layers.isEmpty() && !hasGps && !hasPhone
-                    ? "Belum ada peta.\nBuka Lapisan di bawah, lalu Impor peta."
+                    ? "Belum ada peta.\nBuka Daftar peta di bawah, lalu Impor peta."
                     : "");
             return;
         }
